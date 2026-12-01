@@ -6,22 +6,22 @@
 <title>토마토 스마트팜 마스터플랜 · 동적 생리보정 · 실측 캘리브레이션 시뮬레이터 · LMH v3.0</title>
 <style>
 :root{
-  --forest:#143f33;
-  --emerald:#1c674e;
-  --emerald-soft:#2c8055;
-  --mint:#e7f0e6;
-  --bg:#f3f6f2;
-  --card:#ffffff;
-  --border:#dbe5dd;
-  --border-strong:#c8d8cc;
-  --ink:#203d35;
-  --muted:#5e746b;
+  --forest:#1E40AF;
+  --emerald:#2563EB;
+  --emerald-soft:#3B82F6;
+  --mint:#EFF6FF;
+  --bg:#FFFFFF;
+  --card:#FFFFFF;
+  --border:#E2E8F0;
+  --border-strong:#CBD5E1;
+  --ink:#0F172A;
+  --muted:#64748B;
   --amber-bg:#fff2d2;
   --amber-ink:#785d19;
   --amber-btn:#b46515;
   --red:#b63827;
   --red-bg:#fff1ee;
-  --blue:#3b6eb5;
+  --blue:#2563EB;
   --brown:#8b4513;
   font-family:Arial,"Malgun Gothic","Apple SD Gothic Neo",sans-serif;
   color:var(--ink);
@@ -29,20 +29,20 @@
   font-size:14px;
 }
 *{box-sizing:border-box}
-body{margin:0;line-height:1.5}
+body{margin:0;line-height:1.5;background:#FFFFFF}
 header{
-  background:linear-gradient(180deg,#f9fbf9 0%,#edf4ee 100%);
-  color:var(--forest);
+  background:#FFFFFF;
+  color:var(--ink);
   padding:13px max(20px,calc((100vw - 1440px)/2));
   display:flex;
   justify-content:space-between;
   align-items:center;
   gap:14px;
   flex-wrap:wrap;
-  border-bottom:2px solid #cfe0d4;
+  border-bottom:1.5px solid #E2E8F0;
 }
-header h1{margin:2px 0 0;font-size:19px;font-weight:800;letter-spacing:-0.3px;color:var(--forest)}
-header small{color:#556e62;font-size:11.5px;font-weight:600}
+header h1{margin:2px 0 0;font-size:19px;font-weight:800;letter-spacing:-0.3px;color:var(--ink)}
+header small{color:#475569;font-size:11.5px;font-weight:600}
 .header-badges{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .pill{
   display:inline-flex;
@@ -57,7 +57,7 @@ header small{color:#556e62;font-size:11.5px;font-weight:600}
   border:1px solid #ead49b;
   white-space:nowrap;
 }
-.pill.ok{background:#daf3e5;color:#14563b;border-color:#a5dec0}
+.pill.ok{background:#DBEAFE;color:#1D4ED8;border-color:#93C5FD}
 .pill.warn{background:#fff2d2;color:#8a510c;border-color:#e9be71}
 .pill.bad{background:#ffe5df;color:#992818;border-color:#efb4a7}
 main{max-width:1460px;margin:0 auto;padding:18px}
@@ -76,7 +76,7 @@ main{max-width:1460px;margin:0 auto;padding:18px}
   margin-bottom:15px;
   min-width:0;
   max-width:100%;
-  box-shadow:0 1px 3px rgba(20,63,51,0.04);
+  box-shadow:0 1px 3px rgba(15,23,42,0.05);
 }
 .panel h2{
   margin:0 0 13px;
@@ -87,7 +87,7 @@ main{max-width:1460px;margin:0 auto;padding:18px}
   justify-content:space-between;
   gap:8px;
   flex-wrap:wrap;
-  border-bottom:1px solid #ecf2ed;
+  border-bottom:1px solid #E2E8F0;
   padding-bottom:9px;
 }
 .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
@@ -98,7 +98,7 @@ label{
   gap:5px;
   font-size:12px;
   font-weight:700;
-  color:#456155;
+  color:#334155;
 }
 .check-row{
   display:flex;
@@ -107,7 +107,7 @@ label{
   gap:7px;
   font-size:12px;
   font-weight:700;
-  color:#325144;
+  color:#334155;
   cursor:pointer;
 }
 .check-row input[type="checkbox"]{width:auto;margin:0;accent-color:var(--emerald)}
@@ -116,62 +116,62 @@ input,select,button,textarea{
   border:1px solid var(--border-strong);
   border-radius:7px;
   padding:7px 9px;
-  background:#fff;
+  background:#FFFFFF;
   color:var(--ink);
 }
 input[type="number"],input[type="date"],select{width:100%;min-width:0}
 textarea{width:100%;resize:vertical;font-family:Consolas,monospace;font-size:12px;line-height:1.45}
 input:focus-visible,select:focus-visible,button:focus-visible,textarea:focus-visible{
-  outline:3px solid #d5ae55;
+  outline:2px solid #2563EB;
   outline-offset:1px;
 }
 button{
   cursor:pointer;
   font-weight:700;
   white-space:nowrap;
-  transition:background .15s,border-color .15s,transform .05s;
+  transition:background .15s,border-color .15s,color .15s,transform .05s;
 }
-button:hover:not(:disabled){background:#e9f2ea}
+button:hover:not(:disabled){background:#EFF6FF;border-color:#93C5FD;color:#1D4ED8}
 button:active:not(:disabled){transform:translateY(1px)}
 button:disabled{opacity:.5;cursor:not-allowed}
-.btn-primary{background:var(--emerald);color:#fff;border-color:var(--emerald)}
-.btn-primary:hover:not(:disabled){background:#16533e}
-.btn-subtle{background:#f5f9f5;color:var(--forest)}
+.btn-primary{background:var(--emerald);color:#FFFFFF;border-color:var(--emerald)}
+.btn-primary:hover:not(:disabled){background:#1D4ED8;border-color:#1E40AF;color:#FFFFFF}
+.btn-subtle{background:#F8FAFC;color:#1E293B;border-color:#CBD5E1}
 .btn-brown{background:#7c3f11;color:#fff;border-color:#63310c}
-.btn-brown:hover:not(:disabled){background:#63310c;border-color:#4e2609}
+.btn-brown:hover:not(:disabled){background:#63310c;border-color:#4e2609;color:#fff}
 .cta-box{
   position:sticky;
   bottom:12px;
   z-index:5;
-  background:#f4faf5;
+  background:#EFF6FF;
   border:2px solid var(--emerald);
   border-radius:12px;
   padding:13px;
-  box-shadow:0 6px 18px rgba(20,63,51,0.12);
+  box-shadow:0 6px 18px rgba(37,99,235,0.12);
 }
 .cta-run{
   width:100%;
   padding:12px 14px;
   font-size:15px;
   background:var(--emerald);
-  color:#fff;
+  color:#FFFFFF;
   border:none;
   border-radius:9px;
   letter-spacing:-0.2px;
 }
-.cta-run:hover:not(:disabled){background:#14503c}
+.cta-run:hover:not(:disabled){background:#1D4ED8;color:#FFFFFF}
 .cta-run.dirty{
   background:var(--amber-btn);
   box-shadow:0 0 0 3px rgba(180,101,21,0.24);
 }
-.cta-run.dirty:hover:not(:disabled){background:#99530e}
+.cta-run.dirty:hover:not(:disabled){background:#99530e;color:#FFFFFF}
 .cta-desc{
   margin:9px 2px 0;
   font-size:12px;
   line-height:1.55;
-  color:#3c584c;
-  background:#ffffff;
-  border:1px solid #d2e3d7;
+  color:#334155;
+  background:#FFFFFF;
+  border:1px solid #BFDBFE;
   border-radius:8px;
   padding:9px 11px;
 }
@@ -180,7 +180,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:15px}
 .stat{
   background:var(--mint);
-  border:1px solid #cfe0cf;
+  border:1px solid #BFDBFE;
   border-radius:12px;
   padding:12px 12px;
   min-width:0;
@@ -189,15 +189,15 @@ button:disabled{opacity:.5;cursor:not-allowed}
   justify-content:space-between;
   font-variant-numeric:tabular-nums;
 }
-.stat-title{display:block;font-size:11.5px;color:#456155;font-weight:700;line-height:1.3}
+.stat-title{display:block;font-size:11.5px;color:#334155;font-weight:700;line-height:1.3}
 .stat-top{padding-bottom:8px}
 .stat-unit-val{display:block;font-size:19.5px;font-weight:700;margin:4px 0 2px;color:var(--forest);line-height:1.2}
-.stat-unit-sub{display:block;font-size:11px;color:#4f685d;line-height:1.35}
+.stat-unit-sub{display:block;font-size:11px;color:#475569;line-height:1.35}
 .stat-area-box{
   margin-top:4px;
   padding:7px 8px;
-  background:rgba(255,255,255,0.75);
-  border:1px solid #c5dac7;
+  background:rgba(255,255,255,0.88);
+  border:1px solid #BFDBFE;
   border-radius:8px;
 }
 .stat-area-head{
@@ -207,7 +207,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
   gap:4px;
   font-size:10.5px;
   font-weight:700;
-  color:#4b675b;
+  color:#334155;
   line-height:1.3;
 }
 .stat-area-val{
@@ -221,18 +221,18 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .stat-area-sub{
   display:block;
   font-size:10.5px;
-  color:#556f63;
+  color:#475569;
   line-height:1.3;
   margin-top:2px;
 }
 .stat.alert{background:#fff5eb;border-color:#efd0ab}
 .stat.alert .stat-unit-val,.stat.alert .stat-area-val{color:#8c4810}
-.stat.alert .stat-area-box{background:rgba(255,255,255,0.82);border-color:#ebc79e}
-.stat.gain{background:#e4f4ec;border-color:#a9dec0}
-.stat.gain .stat-area-box{background:rgba(255,255,255,0.82);border-color:#9ed4b6}
+.stat.alert .stat-area-box{background:rgba(255,255,255,0.88);border-color:#ebc79e}
+.stat.gain{background:#DBEAFE;border-color:#93C5FD}
+.stat.gain .stat-area-box{background:rgba(255,255,255,0.92);border-color:#93C5FD}
 .stat.calib{background:#fbf5ef;border-color:#e2cbb4}
 .stat.calib .stat-unit-val,.stat.calib .stat-area-val{color:#7a3b10}
-.stat.calib .stat-area-box{background:rgba(255,255,255,0.85);border-color:#e2cbb4}
+.stat.calib .stat-area-box{background:rgba(255,255,255,0.88);border-color:#e2cbb4}
 .cell-yield{
   display:inline-flex;
   flex-direction:column;
@@ -242,15 +242,15 @@ button:disabled{opacity:.5;cursor:not-allowed}
   font-variant-numeric:tabular-nums;
 }
 .cell-yield .y-unit{font-size:12.5px;font-weight:700;color:var(--ink)}
-.cell-yield.adj .y-unit{color:#143f33}
+.cell-yield.adj .y-unit{color:#1E40AF}
 .cell-yield .y-total{
   font-size:11px;
   font-weight:600;
-  color:#4f685d;
-  border-top:1px dashed #dde7df;
+  color:#475569;
+  border-top:1px dashed #CBD5E1;
   padding-top:2px;
 }
-.cell-yield.adj .y-total{color:#1c674e;border-top-color:#cfe2d4}
+.cell-yield.adj .y-total{color:#2563EB;border-top-color:#BFDBFE}
 .error-box{
   color:#a13724;
   background:#fff0e8;
@@ -278,14 +278,14 @@ button:disabled{opacity:.5;cursor:not-allowed}
   overflow-y:auto;
   -webkit-overflow-scrolling:touch;
   max-width:100%;
-  border:1px solid #e4ece5;
+  border:1px solid #E2E8F0;
   border-radius:10px;
 }
 .scroll{max-height:470px}
-.weather-summary-scroll{border-radius:6px;border-color:#d7e6dc}
+.weather-summary-scroll{border-radius:6px;border-color:#CBD5E1}
 table{width:100%;border-collapse:collapse;font-size:12.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
-th,td{padding:8px 9px;text-align:right;border-bottom:1px solid #e8efe9}
-th{position:sticky;top:0;background:#edf3ed;z-index:2;color:var(--forest);font-weight:700}
+th,td{padding:8px 9px;text-align:right;border-bottom:1px solid #E2E8F0}
+th{position:sticky;top:0;background:#EFF6FF;z-index:2;color:var(--forest);font-weight:700}
 th:first-child,td:first-child{text-align:left}
 .scroll th:first-child,
 .scroll td:first-child,
@@ -296,16 +296,16 @@ th:first-child,td:first-child{text-align:left}
   position:sticky;
   left:0;
   z-index:2;
-  background:#fff;
-  box-shadow:2px 0 5px rgba(20,63,51,0.06);
+  background:#FFFFFF;
+  box-shadow:2px 0 5px rgba(15,23,42,0.05);
 }
 .scroll th:first-child,
 .env-table th:first-child,
 .weather-summary-table th:first-child{
-  background:#edf3ed;
+  background:#EFF6FF;
   z-index:4;
 }
-.scroll tfoot td:first-child{background:#edf3ed;z-index:2}
+.scroll tfoot td:first-child{background:#EFF6FF;z-index:2}
 td input{width:68px;min-width:64px;padding:5px 6px;font-size:12px;text-align:right}
 .env-scroll{max-height:335px}
 .env-table{min-width:740px;font-size:11.5px;font-variant-numeric:tabular-nums}
@@ -313,9 +313,9 @@ td input{width:68px;min-width:64px;padding:5px 6px;font-size:12px;text-align:rig
 .env-table td input{width:54px;padding:4px 4px;font-size:11.5px}
 .env-table td input[data-env-k="co2"]{width:60px}
 .env-table td input[data-env-k="vpd"]{width:54px}
-.env-num{color:#2c5243;font-weight:700}
-.env-num.sub{color:#5e746b;font-weight:400}
-.sub-box{margin-top:12px;padding-top:10px;border-top:1px dashed #d7e3d9;position:relative}
+.env-num{color:#1D4ED8;font-weight:700}
+.env-num.sub{color:#64748B;font-weight:400}
+.sub-box{margin-top:12px;padding-top:10px;border-top:1px dashed #CBD5E1;position:relative}
 .eff-profile-wrap{position:relative}
 .label-head{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px}
 .label-head label{display:inline;margin:0;cursor:pointer}
@@ -330,23 +330,23 @@ td input{width:68px;min-width:64px;padding:5px 6px;font-size:12px;text-align:rig
   font-size:12px;
   font-weight:700;
   line-height:1;
-  background:#eef5ef;
-  color:var(--forest);
-  border:1px solid #b8ceb9;
+  background:#EFF6FF;
+  color:#1D4ED8;
+  border:1px solid #BFDBFE;
   flex-shrink:0;
 }
-.help-btn:hover,.help-btn.active{background:var(--emerald);color:#fff;border-color:var(--emerald)}
+.help-btn:hover,.help-btn.active{background:var(--emerald);color:#FFFFFF;border-color:var(--emerald)}
 .help-popover{
   position:absolute;
   left:0;
   top:calc(100% + 8px);
   width:400px;
   max-width:calc(100vw - 24px);
-  background:#ffffff;
+  background:#FFFFFF;
   border:1.5px solid var(--emerald);
   border-radius:12px;
   padding:13px 14px;
-  box-shadow:0 12px 28px rgba(20,63,51,0.18);
+  box-shadow:0 12px 28px rgba(15,23,42,0.14);
   z-index:50;
   color:var(--ink);
   font-size:12px;
@@ -360,7 +360,7 @@ td input{width:68px;min-width:64px;padding:5px 6px;font-size:12px;text-align:rig
   gap:8px;
   margin-bottom:8px;
   padding-bottom:7px;
-  border-bottom:1px solid #e6efe7;
+  border-bottom:1px solid #E2E8F0;
   color:var(--forest);
   font-size:13px;
   font-weight:700;
@@ -372,20 +372,20 @@ td input{width:68px;min-width:64px;padding:5px 6px;font-size:12px;text-align:rig
   line-height:1;
   font-size:15px;
   border-radius:6px;
-  background:#f4f8f4;
-  color:var(--forest);
-  border:1px solid #cfe0d2;
+  background:#F8FAFC;
+  color:#334155;
+  border:1px solid #CBD5E1;
 }
 .help-pop-list{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:7px}
-.help-pop-list li{background:#f8fbf8;border:1px solid #e2ece3;border-radius:8px;padding:7px 9px}
-.help-pop-list code{background:#e7f0e6;padding:1px 4px;border-radius:4px;font-family:Consolas,monospace;font-size:11px}
+.help-pop-list li{background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:7px 9px}
+.help-pop-list code{background:#EFF6FF;color:#1E3A8A;padding:1px 4px;border-radius:4px;font-family:Consolas,monospace;font-size:11px}
 .help-pop-foot{
   margin:8px 0 0;
   padding:7px 9px;
   border-radius:8px;
-  background:#eff7f1;
-  border:1px solid #cbe2d0;
-  color:#254c3d;
+  background:#EFF6FF;
+  border:1px solid #BFDBFE;
+  color:#1E3A8A;
   font-size:11.5px;
 }
 .tag{
@@ -395,17 +395,17 @@ td input{width:68px;min-width:64px;padding:5px 6px;font-size:12px;text-align:rig
   font-size:11px;
   font-weight:700;
 }
-.tag.good{background:#dcf4e6;color:#145c38}
+.tag.good{background:#DBEAFE;color:#1D4ED8}
 .tag.mid{background:#fff4d9;color:#855b0b}
 .tag.bad{background:var(--red-bg);color:var(--red)}
 .swing-cell{min-width:130px}
-.swing-bar-wrap{width:100%;height:7px;background:#edf2ee;border-radius:4px;overflow:hidden;margin-top:4px}
+.swing-bar-wrap{width:100%;height:7px;background:#E2E8F0;border-radius:4px;overflow:hidden;margin-top:4px}
 .swing-bar{height:100%;border-radius:4px}
 .tabs{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
-.tab-btn{padding:7px 13px;border-radius:8px;background:#eef4ee;color:var(--forest);border:1px solid #cfe0d2}
-.tab-btn.active{background:var(--forest);color:#fff;border-color:var(--forest)}
+.tab-btn{padding:7px 13px;border-radius:8px;background:#F1F5F9;color:#334155;border:1px solid #CBD5E1}
+.tab-btn.active{background:var(--emerald);color:#FFFFFF;border-color:#1D4ED8}
 .tab-btn.tab-calib{background:#7c3f11;color:#fff;border-color:#63310c}
-.tab-btn.tab-calib:hover:not(:disabled){background:#63310c;border-color:#4e2609}
+.tab-btn.tab-calib:hover:not(:disabled){background:#63310c;border-color:#4e2609;color:#fff}
 .tab-btn.tab-calib.active{background:#63310c;color:#fff;border-color:#4e2609;box-shadow:0 0 0 2px rgba(124,63,17,0.28)}
 .eff-status-row{
   display:flex;
@@ -416,8 +416,8 @@ td input{width:68px;min-width:64px;padding:5px 6px;font-size:12px;text-align:rig
   margin-top:9px;
   padding:7px 9px;
   border-radius:8px;
-  background:#f8fbf8;
-  border:1px solid #d7e5d9;
+  background:#F8FAFC;
+  border:1px solid #E2E8F0;
 }
 .eff-status-row.calib{
   margin-top:0;
@@ -435,7 +435,7 @@ td input{width:68px;min-width:64px;padding:5px 6px;font-size:12px;text-align:rig
   color:var(--forest);
 }
 .eff-status-badge.calibrated{color:#7c3f11}
-.eff-status-badge.preset{color:#175a41}
+.eff-status-badge.preset{color:#1D4ED8}
 .eff-status-badge.manual{color:#8a510c}
 .eff-reset-btn{
   padding:4px 9px;
@@ -446,7 +446,7 @@ td input{width:68px;min-width:64px;padding:5px 6px;font-size:12px;text-align:rig
   border:1px solid #d9bfaa;
   flex-shrink:0;
 }
-.eff-reset-btn:hover:not(:disabled){background:#f7ebe1;border-color:#7c3f11}
+.eff-reset-btn:hover:not(:disabled){background:#f7ebe1;border-color:#7c3f11;color:#7c3f11}
 .city-upload-row{
   display:flex;
   align-items:center;
@@ -461,13 +461,13 @@ td input{width:68px;min-width:64px;padding:5px 6px;font-size:12px;text-align:rig
   font-size:12px;
   padding:6px 10px;
 }
-.btn-danger-subtle:hover:not(:disabled){background:#ffe6e1;border-color:#d48c7d}
+.btn-danger-subtle:hover:not(:disabled){background:#ffe6e1;border-color:#d48c7d;color:#9c2c1b}
 .weather-summary-box{
   margin-top:11px;
   padding:10px 11px;
   border-radius:10px;
-  background:#f4faf6;
-  border:1px solid #c6dfd0;
+  background:#F8FAFC;
+  border:1px solid #CBD5E1;
 }
 .weather-summary-head{
   display:flex;
@@ -482,7 +482,7 @@ td input{width:68px;min-width:64px;padding:5px 6px;font-size:12px;text-align:rig
 }
 .weather-summary-meta{
   font-size:11.5px;
-  color:#415f52;
+  color:#475569;
   line-height:1.45;
   margin-bottom:7px;
 }
@@ -492,31 +492,31 @@ td input{width:68px;min-width:64px;padding:5px 6px;font-size:12px;text-align:rig
   border-collapse:collapse;
   font-size:11px;
   font-variant-numeric:tabular-nums;
-  background:#fff;
-  border:1px solid #d7e6dc;
+  background:#FFFFFF;
+  border:1px solid #CBD5E1;
   border-radius:6px;
 }
 .weather-summary-table th,.weather-summary-table td{
   padding:4px 5px;
   text-align:center;
-  border-bottom:1px solid #ebf2ed;
-  border-right:1px solid #f0f5f1;
+  border-bottom:1px solid #E2E8F0;
+  border-right:1px solid #F1F5F9;
   white-space:nowrap;
 }
-.weather-summary-table th{background:#edf6ef;color:var(--forest);font-weight:700}
-.weather-summary-table td.row-lbl{text-align:left;font-weight:700;color:#355547;background:#f9fcfa}
+.weather-summary-table th{background:#EFF6FF;color:var(--forest);font-weight:700}
+.weather-summary-table td.row-lbl{text-align:left;font-weight:700;color:#1E293B;background:#F8FAFC}
 .weather-align-btn{
   padding:4px 8px;
   font-size:11px;
   border-radius:6px;
-  background:#fff;
+  background:#FFFFFF;
   color:var(--emerald);
-  border:1px solid #a9cfbc;
+  border:1px solid #93C5FD;
 }
-.weather-align-btn:hover:not(:disabled){background:#e7f4ec}
-.seg-group{display:inline-flex;gap:4px;background:#eef4ee;padding:3px;border-radius:8px;border:1px solid #cfe0d2}
-.seg-btn{padding:4px 10px;border:none;border-radius:6px;background:transparent;color:var(--forest);font-size:11.5px;font-weight:700}
-.seg-btn.active{background:var(--forest);color:#fff}
+.weather-align-btn:hover:not(:disabled){background:#EFF6FF;color:#1D4ED8}
+.seg-group{display:inline-flex;gap:4px;background:#F1F5F9;padding:3px;border-radius:8px;border:1px solid #CBD5E1}
+.seg-btn{padding:4px 10px;border:none;border-radius:6px;background:transparent;color:#334155;font-size:11.5px;font-weight:700}
+.seg-btn.active{background:var(--emerald);color:#FFFFFF}
 .ml-toolbar{
   display:flex;
   flex-wrap:wrap;
@@ -531,19 +531,19 @@ td input{width:68px;min-width:64px;padding:5px 6px;font-size:12px;text-align:rig
 }
 .ml-toolbar-btns{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .btn-ml{background:#fff;color:#5b21b6;border-color:#c4b5fd;font-size:12px;padding:6px 10px}
-.btn-ml:hover:not(:disabled){background:#efe9fe}
+.btn-ml:hover:not(:disabled){background:#efe9fe;color:#5b21b6;border-color:#a78bfa}
 .btn-ml.active{background:#7c3aed;color:#fff;border-color:#6d28d9}
-.btn-ml.active:hover:not(:disabled){background:#6d28d9}
+.btn-ml.active:hover:not(:disabled){background:#6d28d9;color:#fff}
 .ml-status{font-size:11.5px;color:#4c3875;font-weight:600;line-height:1.4}
 .ml-status.err{color:#a13724}
 .hidden{display:none}
-.chart-wrap{overflow:hidden;border:1px solid #e5ede6;border-radius:10px;padding:10px;background:#fcfefc;margin-bottom:10px}
+.chart-wrap{overflow:hidden;border:1px solid #E2E8F0;border-radius:10px;padding:10px;background:#FFFFFF;margin-bottom:10px}
 .chart-wrap:last-child{margin-bottom:0}
 svg{width:100%;height:auto;max-width:100%;display:block}
 .mobile-accordion-bar{display:none}
 .calib-toolbar{
-  background:#f8fbf8;
-  border:1px solid #dce8de;
+  background:#F8FAFC;
+  border:1px solid #E2E8F0;
   border-radius:10px;
   padding:12px;
   margin-bottom:12px;
@@ -562,16 +562,16 @@ svg{width:100%;height:auto;max-width:100%;display:block}
   font-variant-numeric:tabular-nums;
 }
 .formula-box{
-  background:#f8fbf8;
-  border:1px solid #dce8de;
+  background:#F8FAFC;
+  border:1px solid #E2E8F0;
   border-radius:10px;
   padding:12px 14px;
   font-size:12px;
   line-height:1.65;
-  color:#3c564b;
+  color:#334155;
 }
-.formula-box code{background:#e7f0e6;padding:1px 5px;border-radius:4px;font-family:Consolas,monospace}
-footer{text-align:center;padding:24px 16px;color:#667c70;font-size:12px}
+.formula-box code{background:#EFF6FF;color:#1E3A8A;padding:1px 5px;border-radius:4px;font-family:Consolas,monospace}
+footer{text-align:center;padding:24px 16px;color:#64748B;font-size:12px}
 @media(min-width:769px){
   .weekly-collapsible.is-collapsed{display:block}
 }
@@ -634,15 +634,15 @@ footer{text-align:center;padding:24px 16px;color:#667c70;font-size:12px}
     gap:8px;
     margin-bottom:10px;
     padding:8px 10px;
-    background:#f4f9f5;
-    border:1px solid #d4e4d7;
+    background:#F8FAFC;
+    border:1px solid #CBD5E1;
     border-radius:9px;
   }
   .mobile-collapse-btn{
     padding:6px 11px;
     font-size:12px;
-    background:#fff;
-    border-color:#b8d1be;
+    background:#FFFFFF;
+    border-color:#CBD5E1;
   }
   .weekly-collapsible.is-collapsed{display:none}
 }
@@ -2107,7 +2107,7 @@ function clearPhysDirty(){
   badge.className = "pill ok";
   badge.textContent = "시뮬레이션 최신 반영";
   $("runSimBtn").classList.remove("dirty");
-  $("actionStatus").style.color = "#1c674e";
+  $("actionStatus").style.color = "#2563EB";
 }
 
 function ensureCalibRowsLength(len){
@@ -2538,7 +2538,7 @@ function renderCalibTable(origRes, adjRes){
     if(errEl){
       if(ha && Number.isFinite(ob.obsKg)){
         const err = ha.adjKg - ob.obsKg;
-        errEl.innerHTML = `<span style="font-weight:700;color:${Math.abs(err)<0.15?'#145c38':Math.abs(err)<0.35?'#855b0b':'#b63827'}">${err>=0?'+':''}${err.toFixed(3)}</span>`;
+        errEl.innerHTML = `<span style="font-weight:700;color:${Math.abs(err)<0.15?'#1D4ED8':Math.abs(err)<0.35?'#855b0b':'#b63827'}">${err>=0?'+':''}${err.toFixed(3)}</span>`;
       } else {
         errEl.textContent = "-";
       }
@@ -2678,15 +2678,15 @@ function renderWeekly3CurveSvg(origRes, adjRes){
   for(let i=0; i<=4; i++){
     const v = maxVal * i / 4;
     const yy = y(v);
-    grid += `<line x1="${padL}" y1="${yy}" x2="${w-padR}" y2="${yy}" stroke="#e4ece5"/>`;
-    grid += `<text x="${padL-8}" y="${yy+4}" font-size="11" fill="#597365" text-anchor="end">${v.toFixed(2)}</text>`;
+    grid += `<line x1="${padL}" y1="${yy}" x2="${w-padR}" y2="${yy}" stroke="#E2E8F0"/>`;
+    grid += `<text x="${padL-8}" y="${yy+4}" font-size="11" fill="#64748B" text-anchor="end">${v.toFixed(2)}</text>`;
   }
 
   let xTicks = "";
   const step = Math.max(1, Math.ceil(n / 12));
   for(let i=0; i<n; i+=step){
     const xx = x(i);
-    xTicks += `<text x="${xx}" y="${h-16}" font-size="10.5" fill="#4f685d" text-anchor="middle">${i+1}주(${fmtDate(harv[i].at).slice(5)})</text>`;
+    xTicks += `<text x="${xx}" y="${h-16}" font-size="10.5" fill="#475569" text-anchor="middle">${i+1}주(${fmtDate(harv[i].at).slice(5)})</text>`;
   }
 
   const origPts = harv.map((pt, i) => `${x(i).toFixed(1)},${y(pt.origKg).toFixed(1)}`).join(" ");
@@ -2741,7 +2741,7 @@ function renderWeekly3CurveSvg(origRes, adjRes){
   return `
     <div class="chart-wrap">
       <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="주별 수확량 비교 그래프">
-        <text x="${padL}" y="16" font-size="11.5" fill="#456155" font-weight="bold">주별 수확량 추이 대조 (kg/㎡·주)${errNote}</text>
+        <text x="${padL}" y="16" font-size="11.5" fill="#334155" font-weight="bold">주별 수확량 추이 대조 (kg/㎡·주)${errNote}</text>
         ${mlHeaderText}
         ${grid}
         ${xTicks}
@@ -2783,8 +2783,8 @@ function renderMonthlyBarSvg(origRes, adjRes){
   for(let i=0; i<=4; i++){
     const v = maxVal * i / 4;
     const yy = y(v);
-    gridSvg += `<line x1="${padL}" y1="${yy}" x2="${w-padR}" y2="${yy}" stroke="#e4ece5"/>`;
-    gridSvg += `<text x="${padL-8}" y="${yy+4}" font-size="11" fill="#597365" text-anchor="end">${v.toFixed(1)}</text>`;
+    gridSvg += `<line x1="${padL}" y1="${yy}" x2="${w-padR}" y2="${yy}" stroke="#E2E8F0"/>`;
+    gridSvg += `<text x="${padL-8}" y="${yy+4}" font-size="11" fill="#64748B" text-anchor="end">${v.toFixed(1)}</text>`;
   }
 
   const slotW = plotW / activeMonths.length;
@@ -2809,8 +2809,8 @@ function renderMonthlyBarSvg(origRes, adjRes){
       barsSvg += `<text x="${x2+barW/2}" y="${y2-5}" font-size="10" fill="#143f33" font-weight="bold" text-anchor="middle">${adjVal.toFixed(1)}</text>`;
     }
     barsSvg += `<text x="${x1+barW/2}" y="${y1-5}" font-size="10" fill="#2c5893" text-anchor="middle">${m.origKg.toFixed(1)}</text>`;
-    barsSvg += `<text x="${cx}" y="${h-22}" font-size="11.5" fill="#203d35" font-weight="bold" text-anchor="middle">${m.month+1}월</text>`;
-    barsSvg += `<text x="${cx}" y="${h-8}" font-size="10" fill="#62796e" text-anchor="middle">K=${ktVal}</text>`;
+    barsSvg += `<text x="${cx}" y="${h-22}" font-size="11.5" fill="#0F172A" font-weight="bold" text-anchor="middle">${m.month+1}월</text>`;
+    barsSvg += `<text x="${cx}" y="${h-8}" font-size="10" fill="#64748B" text-anchor="middle">K=${ktVal}</text>`;
 
     if(obsMonthMap.has(m.month)){
       const ov = obsMonthMap.get(m.month);
@@ -2825,7 +2825,7 @@ function renderMonthlyBarSvg(origRes, adjRes){
   return `
     <div class="chart-wrap">
       <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="월별 원본 예측 대 생리 보정 수확량 막대 비교">
-        <text x="${padL}" y="16" font-size="11.5" fill="#597365" font-weight="bold">월별 수확량 비교 (kg/㎡ · 청색 원본 / 녹색 생리보정 / 갈색 실측합)${isPhysDirty ? " · [생리보정 대기]" : ""}</text>
+        <text x="${padL}" y="16" font-size="11.5" fill="#334155" font-weight="bold">월별 수확량 비교 (kg/㎡ · 청색 원본 / 녹색 생리보정 / 갈색 실측합)${isPhysDirty ? " · [생리보정 대기]" : ""}</text>
         ${gridSvg}
         ${barsSvg}
         ${obsLine}
@@ -2992,11 +2992,11 @@ function renderDashboard(origRes, adjRes){
       <td>${renderYieldCell(mo.origKg, curArea)}</td>
       <td>${renderYieldCell(ma.adjKg, curArea, {adj:true})}</td>
       <td class="swing-cell">
-        <span style="font-weight:700;color:${deltaKg>=0?"#145c38":"#b63827"}">
+        <span style="font-weight:700;color:${deltaKg>=0?"#1D4ED8":"#b63827"}">
           ${deltaKg>=0?"+":""}${deltaKg.toFixed(2)} kg/㎡ (${deltaPct>=0?"+":""}${deltaPct.toFixed(1)}%)
         </span>
         <div class="swing-bar-wrap">
-          <div class="swing-bar" style="width:${barW}%;background:${deltaKg>=0?"#228b57":"#c94534"}"></div>
+          <div class="swing-bar" style="width:${barW}%;background:${deltaKg>=0?"#2563EB":"#c94534"}"></div>
         </div>
       </td>
     </tr>`;
@@ -3004,7 +3004,7 @@ function renderDashboard(origRes, adjRes){
 
   const avgTotalDli = sumElig > 0 ? sumDliWeighted / sumElig : 0;
   $("monthlyPlanFoot").innerHTML = `
-    <tr style="background:#edf3ed;font-weight:700;color:#143f33">
+    <tr style="background:#EFF6FF;font-weight:700;color:#1E40AF">
       <td>작기 합계</td>
       <td>${sumElig} / ${sumDays}</td>
       <td>${sumElig ? `${avgTotalDli.toFixed(2)}<br><small>평균 η=${origRes.avgEff.toFixed(2)}</small>` : "-"}</td>
@@ -3012,7 +3012,7 @@ function renderDashboard(origRes, adjRes){
       <td>× ${aRes.avgKtotal.toFixed(3)}</td>
       <td>${renderYieldCell(sumOrig, curArea)}</td>
       <td>${renderYieldCell(sumAdj, curArea, {adj:true})}</td>
-      <td style="color:${diffKg>=0?"#145c38":"#b63827"}">${diffKg>=0?"+":""}${diffKg.toFixed(2)} kg/㎡ (${formatMassAuto(diffTotalKg, {signed:true})})</td>
+      <td style="color:${diffKg>=0?"#1D4ED8":"#b63827"}">${diffKg>=0?"+":""}${diffKg.toFixed(2)} kg/㎡ (${formatMassAuto(diffTotalKg, {signed:true})})</td>
     </tr>`;
 
   renderEnvLightSummary(origRes);
@@ -3430,7 +3430,7 @@ $("weatherCsvInput").onchange = async e => {
       $("city").value = firstAdded.id;
       initCityDefaults(false);
       const names = added.map(d => d.name).join(", ");
-      $("actionStatus").style.color = "#1c674e";
+      $("actionStatus").style.color = "#2563EB";
       $("actionStatus").textContent = added.length === 1
         ? `실측 기상 DB 「${firstAdded.name}」(${firstAdded.dateRange.min} ~ ${firstAdded.dateRange.max}, ${firstAdded.dateRange.mjDays}일)을 등록하고 시뮬레이션에 적용했습니다.`
         : `기상 관측 CSV에서 ${added.length}개 지점(${names})을 분리 등록하고 「${firstAdded.name}」을 선택해 적용했습니다.`;
@@ -3452,7 +3452,7 @@ $("deleteWeatherDbBtn").onclick = () => {
   const remaining = Object.keys(customWeatherDb);
   $("city").value = remaining.length > 0 ? remaining[0] : "nonsan";
   initCityDefaults(false);
-  $("actionStatus").style.color = "#1c674e";
+  $("actionStatus").style.color = "#2563EB";
   $("actionStatus").textContent = `업로드 관측 DB 「${deletedName}」을 삭제하고 「${(getCityRecord($("city").value)||CITIES.nonsan).name}」으로 전환했습니다.`;
 };
 

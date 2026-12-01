@@ -150,6 +150,8 @@ def build_ml_meta_from_payload(payload: Dict[str, Any], source_label: str, updat
         "files_used": [str(f) for f in files_used],
         "mae": payload.get("mae"),
         "rmse": payload.get("rmse"),
+        "matching_summary": payload.get("matching_summary") or {},
+        "features": payload.get("features") or [],
     }
 
 
@@ -356,23 +358,25 @@ def build_simulator_embed_html(
     return inject_script + html_text
 
 
-def apply_sage_theme_css() -> None:
-    """public/simulator.html의 연회색·세이지(#eef2ef ~ #f3f6f2) 톤과 Streamlit UI를 자연스럽게 통일"""
+def apply_light_blue_theme_css() -> None:
+    """깔끔한 흰 배경(#FFFFFF)과 채도를 맞춘 파란 계열(#2563EB / #1D4ED8 / #EFF6FF) 포인트 테마 적용"""
     st.markdown(
         """
         <style>
         :root {
-            --sage-bg: #eef2ef;
-            --sage-bg-soft: #f1f4f1;
-            --sage-surface: #f6f8f6;
-            --sage-surface-alt: #e6ede8;
-            --sage-border: #dce3de;
-            --sage-border-strong: #c6d3ca;
-            --sage-ink: #1f2924;
-            --sage-muted: #55665d;
-            --sage-forest: #143f33;
-            --sage-emerald: #1c674e;
-            --sage-emerald-hover: #14503c;
+            --ui-bg: #FFFFFF;
+            --ui-bg-soft: #F8FAFC;
+            --ui-surface: #FFFFFF;
+            --ui-surface-alt: #EFF6FF;
+            --ui-border: #E2E8F0;
+            --ui-border-strong: #CBD5E1;
+            --ui-ink: #0F172A;
+            --ui-ink-sub: #334155;
+            --ui-muted: #64748B;
+            --ui-navy: #1E40AF;
+            --ui-blue: #2563EB;
+            --ui-blue-hover: #1D4ED8;
+            --ui-blue-tint: #DBEAFE;
         }
 
         /* 1. 전체 메인 배경 및 상단 헤더/데코레이션 */
@@ -382,8 +386,8 @@ def apply_sage_theme_css() -> None:
         [data-testid="stAppViewBlockContainer"],
         [data-testid="stMain"],
         .main {
-            background-color: var(--sage-bg) !important;
-            color: var(--sage-ink);
+            background-color: var(--ui-bg) !important;
+            color: var(--ui-ink);
         }
 
         header[data-testid="stHeader"] {
@@ -393,14 +397,14 @@ def apply_sage_theme_css() -> None:
             right: 0 !important;
             height: 3.1rem !important;
             min-height: 3.1rem !important;
-            background-color: rgba(238, 242, 239, 0.94) !important;
+            background-color: rgba(255, 255, 255, 0.96) !important;
             backdrop-filter: blur(6px);
-            border-bottom: 1px solid var(--sage-border);
+            border-bottom: 1px solid var(--ui-border);
             z-index: 999990 !important;
         }
 
         [data-testid="stDecoration"] {
-            background-image: linear-gradient(90deg, #143f33, #1c674e, #2c8055) !important;
+            background-image: linear-gradient(90deg, #1D4ED8, #2563EB, #3B82F6) !important;
             height: 3px !important;
             z-index: 999992 !important;
         }
@@ -419,72 +423,80 @@ def apply_sage_theme_css() -> None:
 
         /* 2. 타이포그래피 및 구분선 */
         .stApp h1, .stApp h2, .stApp h3, .stApp h4 {
-            color: var(--sage-forest);
+            color: var(--ui-ink);
             letter-spacing: -0.015em;
         }
         .stApp h4 {
             font-size: 1.02rem;
             font-weight: 700;
+            color: var(--ui-navy);
             margin-top: 0.1rem;
             margin-bottom: 0.6rem;
             padding-bottom: 0.35rem;
-            border-bottom: 1px solid #e1e9e3;
+            border-bottom: 1px solid var(--ui-border);
         }
         .stApp p, .stApp li, .stApp label,
         [data-testid="stMarkdownContainer"] {
-            color: var(--sage-ink);
+            color: var(--ui-ink-sub);
         }
         [data-testid="stCaptionContainer"], .stApp small {
-            color: var(--sage-muted) !important;
+            color: var(--ui-muted) !important;
         }
         .stApp hr {
-            border-color: var(--sage-border) !important;
+            border-color: var(--ui-border) !important;
         }
 
         /* 3. 사이드바 영역 */
         section[data-testid="stSidebar"],
         section[data-testid="stSidebar"] > div:first-child,
         [data-testid="stSidebarContent"] {
-            background-color: var(--sage-surface) !important;
-            border-right: 1px solid var(--sage-border);
-            color: var(--sage-ink);
+            background-color: var(--ui-surface) !important;
+            border-right: 1px solid var(--ui-border);
+            color: var(--ui-ink);
         }
 
         /* 4. 입력 위젯 (number_input, text_input 등) */
         [data-baseweb="input"],
         [data-baseweb="base-input"],
         [data-testid="stNumberInputContainer"] {
-            background-color: #f8faf8 !important;
-            border: 1px solid var(--sage-border-strong) !important;
+            background-color: var(--ui-surface) !important;
+            border: 1px solid var(--ui-border-strong) !important;
             border-radius: 8px !important;
-            color: var(--sage-ink) !important;
+            color: var(--ui-ink) !important;
+        }
+        [data-baseweb="input"]:focus-within,
+        [data-baseweb="base-input"]:focus-within,
+        [data-testid="stNumberInputContainer"]:focus-within {
+            border-color: var(--ui-blue) !important;
+            box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15) !important;
         }
         [data-baseweb="input"] input,
         [data-baseweb="base-input"] input {
             background-color: transparent !important;
-            color: var(--sage-ink) !important;
+            color: var(--ui-ink) !important;
         }
         [data-testid="stNumberInputStepDown"],
         [data-testid="stNumberInputStepUp"] {
-            background-color: var(--sage-bg) !important;
-            color: var(--sage-ink) !important;
-            border-left: 1px solid var(--sage-border) !important;
+            background-color: var(--ui-bg) !important;
+            color: var(--ui-ink-sub) !important;
+            border-left: 1px solid var(--ui-border) !important;
         }
         [data-testid="stNumberInputStepDown"]:hover,
         [data-testid="stNumberInputStepUp"]:hover {
-            background-color: var(--sage-surface-alt) !important;
+            background-color: var(--ui-surface-alt) !important;
+            color: var(--ui-blue) !important;
         }
 
         /* 5. 탭(st.tabs) */
         [data-baseweb="tab-list"] {
             gap: 8px;
-            border-bottom: 1px solid var(--sage-border-strong);
+            border-bottom: 1px solid var(--ui-border-strong);
             padding-bottom: 0;
         }
         [data-baseweb="tab"] {
-            background-color: var(--sage-surface-alt) !important;
-            color: #36473e !important;
-            border: 1px solid var(--sage-border) !important;
+            background-color: var(--ui-bg-soft) !important;
+            color: var(--ui-ink-sub) !important;
+            border: 1px solid var(--ui-border) !important;
             border-bottom: none !important;
             border-radius: 10px 10px 0 0 !important;
             padding: 8px 16px !important;
@@ -492,73 +504,73 @@ def apply_sage_theme_css() -> None:
             transition: background-color 0.15s ease, color 0.15s ease;
         }
         [data-baseweb="tab"]:hover {
-            background-color: #dde6df !important;
-            color: var(--sage-forest) !important;
+            background-color: var(--ui-surface-alt) !important;
+            color: var(--ui-blue-hover) !important;
         }
         [data-baseweb="tab"][aria-selected="true"] {
-            background-color: var(--sage-surface) !important;
-            color: var(--sage-forest) !important;
-            border-color: var(--sage-border-strong) !important;
+            background-color: var(--ui-surface) !important;
+            color: var(--ui-blue-hover) !important;
+            border-color: var(--ui-border-strong) !important;
             font-weight: 700 !important;
         }
         [data-baseweb="tab-highlight"] {
-            background-color: var(--sage-emerald) !important;
+            background-color: var(--ui-blue) !important;
             height: 3px !important;
         }
         [data-baseweb="tab-border"] {
-            background-color: var(--sage-border) !important;
+            background-color: var(--ui-border) !important;
         }
 
         /* 6. Expander (안내 박스, 상세 미리보기, 로그, 테이블) */
         [data-testid="stExpander"],
         [data-testid="stExpander"] details {
-            background-color: var(--sage-surface) !important;
-            border: 1px solid var(--sage-border) !important;
+            background-color: var(--ui-surface) !important;
+            border: 1px solid var(--ui-border) !important;
             border-radius: 12px !important;
-            box-shadow: 0 1px 2px rgba(20, 63, 51, 0.03);
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
         }
         [data-testid="stExpander"] summary {
-            background-color: var(--sage-surface) !important;
-            color: var(--sage-ink) !important;
+            background-color: var(--ui-surface) !important;
+            color: var(--ui-ink) !important;
             border-radius: 12px !important;
             font-weight: 600;
         }
         [data-testid="stExpander"] summary:hover {
-            background-color: var(--sage-bg-soft) !important;
-            color: var(--sage-forest) !important;
+            background-color: var(--ui-surface-alt) !important;
+            color: var(--ui-blue-hover) !important;
         }
 
         /* 7. 파일 업로더 (st.file_uploader) */
         [data-testid="stFileUploaderDropzone"] {
-            background-color: var(--sage-surface) !important;
-            border: 1.5px dashed #b4c4b9 !important;
+            background-color: var(--ui-bg) !important;
+            border: 1.5px dashed #93C5FD !important;
             border-radius: 12px !important;
-            color: var(--sage-ink) !important;
+            color: var(--ui-ink) !important;
             transition: background-color 0.15s ease, border-color 0.15s ease;
         }
         [data-testid="stFileUploaderDropzone"]:hover {
-            background-color: #eaf1ec !important;
-            border-color: var(--sage-emerald) !important;
+            background-color: var(--ui-surface-alt) !important;
+            border-color: var(--ui-blue) !important;
         }
         [data-testid="stFileUploaderDropzone"] small,
         [data-testid="stFileUploaderDropzone"] span {
-            color: var(--sage-muted) !important;
+            color: var(--ui-muted) !important;
         }
         [data-testid="stFileUploaderDropzone"] button {
-            background-color: var(--sage-bg) !important;
-            color: var(--sage-ink) !important;
-            border: 1px solid var(--sage-border-strong) !important;
+            background-color: var(--ui-surface) !important;
+            color: var(--ui-blue-hover) !important;
+            border: 1px solid #BFDBFE !important;
             border-radius: 8px !important;
             font-weight: 600 !important;
         }
         [data-testid="stFileUploaderDropzone"] button:hover {
-            background-color: var(--sage-surface-alt) !important;
-            border-color: var(--sage-emerald) !important;
-            color: var(--sage-forest) !important;
+            background-color: var(--ui-blue-tint) !important;
+            border-color: var(--ui-blue) !important;
+            color: var(--ui-navy) !important;
         }
         [data-testid="stFileUploaderFile"] {
-            background-color: var(--sage-surface) !important;
-            border: 1px solid var(--sage-border) !important;
+            background-color: var(--ui-surface) !important;
+            border: 1px solid var(--ui-border) !important;
             border-radius: 8px !important;
             padding: 4px 10px !important;
         }
@@ -566,11 +578,12 @@ def apply_sage_theme_css() -> None:
         /* 8. 버튼 (Primary / Secondary / Download) */
         button[kind="primary"],
         [data-testid="baseButton-primary"] {
-            background-color: var(--sage-emerald) !important;
-            border: 1px solid var(--sage-forest) !important;
+            background-color: var(--ui-blue) !important;
+            border: 1px solid var(--ui-blue-hover) !important;
             color: #ffffff !important;
             border-radius: 9px !important;
             font-weight: 700 !important;
+            box-shadow: 0 1px 2px rgba(37, 99, 235, 0.18);
         }
         button[kind="primary"] *,
         [data-testid="baseButton-primary"] * {
@@ -578,61 +591,62 @@ def apply_sage_theme_css() -> None:
         }
         button[kind="primary"]:hover:not(:disabled),
         [data-testid="baseButton-primary"]:hover:not(:disabled) {
-            background-color: var(--sage-emerald-hover) !important;
-            border-color: #0e2e25 !important;
+            background-color: var(--ui-blue-hover) !important;
+            border-color: var(--ui-navy) !important;
         }
 
         button[kind="secondary"],
         [data-testid="baseButton-secondary"],
         [data-testid="stDownloadButton"] button {
-            background-color: var(--sage-surface) !important;
-            border: 1px solid var(--sage-border-strong) !important;
-            color: var(--sage-ink) !important;
+            background-color: var(--ui-surface) !important;
+            border: 1px solid var(--ui-border-strong) !important;
+            color: var(--ui-ink-sub) !important;
             border-radius: 9px !important;
             font-weight: 600 !important;
         }
         button[kind="secondary"]:hover:not(:disabled),
         [data-testid="baseButton-secondary"]:hover:not(:disabled),
         [data-testid="stDownloadButton"] button:hover:not(:disabled) {
-            background-color: var(--sage-surface-alt) !important;
-            border-color: var(--sage-emerald) !important;
-            color: var(--sage-forest) !important;
+            background-color: var(--ui-surface-alt) !important;
+            border-color: var(--ui-blue) !important;
+            color: var(--ui-blue-hover) !important;
         }
 
         /* 9. 지표 카드(st.metric), 알림(st.alert), 데이터프레임, 코드 블록 */
         [data-testid="stMetric"] {
-            background-color: var(--sage-surface) !important;
-            border: 1px solid var(--sage-border) !important;
+            background-color: var(--ui-surface) !important;
+            border: 1px solid var(--ui-border) !important;
             border-radius: 10px !important;
             padding: 12px 14px !important;
-            box-shadow: 0 1px 2px rgba(20, 63, 51, 0.03);
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
         }
         [data-testid="stMetricLabel"] {
-            color: var(--sage-muted) !important;
+            color: var(--ui-muted) !important;
         }
         [data-testid="stMetricValue"] {
-            color: var(--sage-forest) !important;
+            color: var(--ui-blue-hover) !important;
         }
 
         [data-testid="stAlert"] {
             border-radius: 10px !important;
-            border: 1px solid var(--sage-border) !important;
+            border: 1px solid var(--ui-border) !important;
+            background-color: var(--ui-surface) !important;
         }
 
         [data-testid="stDataFrame"],
         [data-testid="stCode"],
         [data-testid="stJson"] {
-            background-color: var(--sage-surface) !important;
-            border: 1px solid var(--sage-border) !important;
+            background-color: var(--ui-surface) !important;
+            border: 1px solid var(--ui-border) !important;
             border-radius: 10px !important;
             overflow: hidden;
         }
 
         [data-testid="stVerticalBlockBorderWrapper"] {
-            background-color: var(--sage-surface) !important;
-            border: 1px solid var(--sage-border) !important;
+            background-color: var(--ui-surface) !important;
+            border: 1px solid var(--ui-border) !important;
             border-radius: 12px !important;
-            box-shadow: 0 1px 2px rgba(20, 63, 51, 0.03);
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
         }
 
         /* 10. 시뮬레이터(simulator.html) 임베드 프레임 조화 */
@@ -640,10 +654,10 @@ def apply_sage_theme_css() -> None:
         [data-testid="stCustomComponentV1"] iframe,
         iframe[title*="streamlit_components"],
         iframe[srcdoc] {
-            background-color: #f3f6f2 !important;
-            border: 1px solid #cfd9d2 !important;
+            background-color: #FFFFFF !important;
+            border: 1px solid #CBD5E1 !important;
             border-radius: 14px !important;
-            box-shadow: 0 2px 10px rgba(20, 63, 51, 0.06);
+            box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
         }
 
         /* 11. 최상단 헤더 바 좌측 타이틀 (Share/GitHub/메뉴 아이콘과 동일 높이) */
@@ -667,7 +681,7 @@ def apply_sage_theme_css() -> None:
             flex-shrink: 0;
         }
         .st-topbar-title {
-            color: var(--sage-forest);
+            color: var(--ui-ink);
             font-size: 0.97rem;
             font-weight: 800;
             letter-spacing: -0.02em;
@@ -675,11 +689,11 @@ def apply_sage_theme_css() -> None:
             text-overflow: ellipsis;
         }
         .st-topbar-sub {
-            color: var(--sage-muted);
+            color: var(--ui-blue-hover);
             font-size: 0.76rem;
             font-weight: 600;
-            background-color: #e4ece6;
-            border: 1px solid #cedbd1;
+            background-color: var(--ui-surface-alt);
+            border: 1px solid #BFDBFE;
             border-radius: 999px;
             padding: 2px 9px;
             flex-shrink: 0;
@@ -707,7 +721,7 @@ st.set_page_config(
     page_icon="🍅",
     layout="wide",
 )
-apply_sage_theme_css()
+apply_light_blue_theme_css()
 ensure_session_state()
 
 st.markdown(
@@ -765,6 +779,7 @@ with tab_train:
         )
 
     st.subheader("⚙️ ML 학습 설정")
+    st.caption("공통 연결 키: `date(YYYY-MM-DD)` · `year` · `month` · `iso_week` · `week_no` · `zone_id` 기준으로 기상·계획·실적 데이터를 자동 정규화·매칭합니다.")
 
     # 1. 학습 설정
     with st.container(border=True):
@@ -976,6 +991,61 @@ with tab_train:
         with dl_col2:
             if files_used:
                 st.caption(f"반영된 파일: {', '.join(files_used)}")
+
+        match_summary = payload_cur.get("matching_summary") or {}
+        if isinstance(match_summary, dict) and match_summary:
+            with st.expander("🔗 기상 · 계획 · 실적 매칭 진단 및 표준 변수 순서", expanded=True):
+                ck = match_summary.get("common_keys") or ["date", "year", "month", "iso_week", "week_no", "zone_id"]
+                st.markdown(f"**공통 연결 키 (Time · Zone):** `{'` · `'.join(str(x) for x in ck)}`")
+
+                d_col1, d_col2, d_col3 = st.columns(3)
+                w_info = match_summary.get("weather") or {}
+                p_info = match_summary.get("plan") or {}
+                c_info = match_summary.get("calib") or {}
+
+                with d_col1:
+                    st.markdown("**1) 기상 데이터 매칭**")
+                    if w_info.get("enabled") is False or not w_info:
+                        st.caption("기상 관측 CSV 미연결 (기본/계획 내장 기상 사용)")
+                    else:
+                        dr = w_info.get("date_range") or []
+                        dr_txt = f"{dr[0]} ~ {dr[1]}" if len(dr) == 2 else "-"
+                        st.markdown(
+                            f"- 지점: `{w_info.get('station', '-')}` ({w_info.get('source_type', '기상 CSV')})\n"
+                            f"- 기간: `{dr_txt}` ({w_info.get('daily_days', 0)}일)\n"
+                            f"- `date` 1:1 매칭: **{w_info.get('exact_date_matches', 0)}일** · "
+                            f"`MM-DD` 폴백: **{w_info.get('mmdd_fallback_matches', 0)}일** · "
+                            f"월평균: **{w_info.get('monthly_fallback_matches', 0)}일**"
+                        )
+
+                with d_col2:
+                    st.markdown("**2) 계획(Plan) 기준 타임라인**")
+                    st.markdown(
+                        f"- 소스: `{p_info.get('source', '-')}`\n"
+                        f"- 작기: `{p_info.get('crop_start', '-')}` ~ `{p_info.get('harvest_end', '-')}` ({p_info.get('plan_weeks', 0)}주)\n"
+                        f"- 계획 구역 라벨: `{p_info.get('zone_label') or '-'}`"
+                    )
+
+                with d_col3:
+                    st.markdown("**3) 실적 데이터 매칭 · 중복 정리**")
+                    zones_det = c_info.get("zones_detected") or []
+                    zones_txt = ", ".join(str(z) for z in zones_det) if zones_det else "-"
+                    st.markdown(
+                        f"- 병합 행: **{c_info.get('merged_rows', 0)}행** (원본 {c_info.get('raw_rows', 0)}행, 중복 정리 {c_info.get('duplicates_merged', 0)}건)\n"
+                        f"- 계획 매칭: **{c_info.get('plan_matched_rows', 0)}건** (`date`={c_info.get('plan_date_matched', 0)}, `week`={c_info.get('plan_week_fallback', 0)})\n"
+                        f"- 추가 학습 행(타 구역·기간): **{c_info.get('extra_train_rows', 0)}건** · 인식 구역: `{zones_txt}`"
+                    )
+
+                in_order = match_summary.get("input_order") or {}
+                model_feats = in_order.get("model_features") or payload_cur.get("features") or []
+                var_rows = [
+                    {"구분": "기상 입력 (Weather)", "변수 수": len(in_order.get("weather") or []), "표준 변수 순서": ", ".join(in_order.get("weather") or [])},
+                    {"구분": "계획 입력 (Plan)", "변수 수": len(in_order.get("plan") or []), "표준 변수 순서": ", ".join(in_order.get("plan") or [])},
+                    {"구분": "실적 입력 (Calib)", "변수 수": len(in_order.get("calib") or []), "표준 변수 순서": ", ".join(in_order.get("calib") or [])},
+                    {"구분": "ML 모델 피처 (X)", "변수 수": len(model_feats), "표준 변수 순서": ", ".join(model_feats)},
+                    {"구분": "ML 예측 타깃 (y)", "변수 수": 1, "표준 변수 순서": str(in_order.get("target") or "y_actual")},
+                ]
+                st.dataframe(pd.DataFrame(var_rows), use_container_width=True, hide_index=True)
 
         pred_df = pd.DataFrame(preds)
         chart_cols = [c for c in ("y_pred", "y_actual", "adj_kg") if c in pred_df.columns]

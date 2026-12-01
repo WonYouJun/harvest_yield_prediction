@@ -72,6 +72,33 @@ PAR_FACTOR_DEFAULT = 2.08
 DEFAULT_CALIB_DIR = "data/calib_csv"
 SUPPORTED_CALIB_EXTS = (".csv", ".xlsx", ".xls")
 
+# 공통 연결 키(시간·구역) 표준 정의
+COMMON_KEY_FIELDS: List[str] = [
+    "date",      # 표준 일자 (YYYY-MM-DD)
+    "year",      # 연도 (YYYY)
+    "month",     # 월 (1~12)
+    "iso_week",  # ISO 연주차 (1~53)
+    "week_no",   # 작기/파일 기준 주차 (1~N)
+    "zone_id",   # 구역/작기/지점 식별자 (미지정 시 Zone_A)
+]
+
+# 데이터소스별 입력 변수(컬럼) 표준 순서
+WEATHER_INPUT_COLS: List[str] = [
+    "date", "year", "month", "iso_week", "station", "mj_out", "t_mean", "rh_mean",
+]
+PLAN_INPUT_COLS: List[str] = [
+    "week_no", "date", "year", "month", "iso_week", "zone_id",
+    "mj_out", "dyn_lag", "eff_w", "t_mean", "t_day", "t_night", "rh_mean", "co2_mean",
+]
+CALIB_INPUT_COLS: List[str] = [
+    "date", "year", "month", "iso_week", "week_no", "zone_id",
+    "y_actual", "obs_mass",
+    "mj_out", "t_mean", "t_day", "t_night", "dif", "rh_mean", "vpd_mean", "co2_mean",
+    "dli_daily", "nat_dli", "add_dli", "eff_w",
+    "dyn_lag", "sink_part", "ss_ratio", "fruit_load",
+    "ma_3week", "cum_p_n_8w", "tr_ratio", "orig_kg_sim", "adj_kg_sim",
+]
+
 FEATURES = [
     "ma_3week",
     "dli_daily",
@@ -193,26 +220,123 @@ def to_float(val: Any, default: Optional[float] = None) -> Optional[float]:
 
 def parse_date(s: str) -> date:
     s_clean = str(s).strip().strip('"').strip("'")
-    m = re.match(r"^(\d{4})[-./](\d{1,2})[-./](\d{1,2})", s_clean)
+    m = re.match(r"^(\d{4})[-./](\d{1,2})[-./](\d{1,2})(?:[T\s].*)?$", s_clean)
     if m:
         return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
     m2 = re.match(r"^(\d{4})(\d{2})(\d{2})$", s_clean)
     if m2:
         return date(int(m2.group(1)), int(m2.group(2)), int(m2.group(3)))
+    m_kor = re.match(r"^(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일?", s_clean)
+    if m_kor:
+        return date(int(m_kor.group(1)), int(m_kor.group(2)), int(m_kor.group(3)))
+    # 엑셀 날짜 일련번호(1900 기준, 1954~2119년 범위: 20000~80000) 안전 변환
+    num_val = to_float(s_clean)
+    if num_val is not None and 20000.0 <= num_val <= 80000.0:
+        return date(1899, 12, 30) + timedelta(days=int(round(num_val)))
     raise ValueError(f"날짜 형식(YYYY-MM-DD)을 해석할 수 없습니다: {s}")
 
 
 def normalize_weather_date(s: Any) -> Optional[str]:
-    if s is None:
+    if s is None or isinstance(s, bool):
         return None
     if isinstance(s, datetime):
         return s.date().isoformat()
     if isinstance(s, date):
         return s.isoformat()
+    if isinstance(s, (int, float)):
+        if math.isfinite(float(s)) and 20000.0 <= float(s) <= 80000.0:
+            return (date(1899, 12, 30) + timedelta(days=int(round(float(s))))).isoformat()
+        if math.isfinite(float(s)) and float(s) >= 19000101 and float(s) <= 21991231 and float(s).is_integer():
+            try:
+                return parse_date(str(int(s))).isoformat()
+            except ValueError:
+                return None
+        return None
     try:
         return parse_date(str(s)).isoformat()
     except ValueError:
         return None
+
+
+def extract_time_keys(
+    raw_date: Any = None,
+    year: Optional[int] = None,
+    month: Optional[int] = None,
+    iso_week: Optional[int] = None,
+    week_no: Optional[int] = None,
+    default_start_date: Optional[str] = None,
+) -> Dict[str, Optional[Any]]:
+    """
+    다양한 날짜·연/월/주차 입력을 공통 시간 키(date, year, month, iso_week, week_no)로 표준화한다.
+    """
+    d_norm = normalize_weather_date(raw_date)
+    dt_obj: Optional[date] = parse_date(d_norm) if d_norm else None
+
+    yr = int(year) if year is not None and 1900 <= int(year) <= 2199 else None
+    mo = int(month) if month is not None and 1 <= int(month) <= 12 else None
+    iw = int(iso_week) if iso_week is not None and 1 <= int(iso_week) <= 53 else None
+    wn = int(week_no) if week_no is not None and int(week_no) >= 1 else None
+
+    if dt_obj is None and yr is not None and iw is not None:
+        try:
+            dt_obj = date.fromisocalendar(yr, iw, 1)
+        except ValueError:
+            dt_obj = None
+    if dt_obj is None and default_start_date and wn is not None:
+        try:
+            dt_obj = parse_date(default_start_date) + timedelta(days=(wn - 1) * 7)
+        except ValueError:
+            dt_obj = None
+    if dt_obj is None and yr is not None and mo is not None:
+        dt_obj = date(yr, mo, 1)
+
+    if dt_obj is not None:
+        iso_cal = dt_obj.isocalendar()
+        return {
+            "date": dt_obj.isoformat(),
+            "year": dt_obj.year,
+            "month": dt_obj.month,
+            "iso_week": int(iso_cal[1]),
+            "week_no": wn,
+        }
+    return {
+        "date": None,
+        "year": yr,
+        "month": mo,
+        "iso_week": iw,
+        "week_no": wn,
+    }
+
+
+def normalize_zone_id(raw_zone: Any, default_zone: str = "Zone_A") -> str:
+    """구역/작기 식별자 공백·빈값 정리 (미지정 시 default_zone 반환)"""
+    if raw_zone is None:
+        return default_zone
+    s = re.sub(r"\s+", " ", str(raw_zone)).strip()
+    if not s or s.lower() in ("none", "null", "nan", "-", "all", "전체", "auto", "자동"):
+        return default_zone
+    return s
+
+
+def is_default_zone_label(zone_val: Optional[str]) -> bool:
+    if not zone_val:
+        return True
+    return str(zone_val).strip().lower() in ("zone_a", "default", "전체", "all")
+
+
+def zones_match(
+    rec_zone: Optional[str],
+    target_zone: Optional[str],
+    allow_default_fallback: bool = True,
+) -> bool:
+    """공통 연결 키 zone_id 매칭 (대소문자/공백 무시 + 단일·기본 구역 폴백)"""
+    rz = normalize_zone_id(rec_zone, "Zone_A").lower()
+    tz = normalize_zone_id(target_zone, "Zone_A").lower()
+    if rz == tz:
+        return True
+    if allow_default_fallback and (rz == "zone_a" or tz == "zone_a"):
+        return True
+    return False
 
 
 def decode_text_auto(path: Path) -> str:
@@ -764,13 +888,13 @@ def load_weather_csv(path: Path) -> Dict[str, Dict[str, Any]]:
                     return idx
             return -1
 
-        date_idx = find_col(lambda c, l: l in ("time", "date", "날짜") or c == "일시" or l.startswith("일시("))
-        mj_idx = find_col(lambda c, l: "shortwave_radiation_sum" in l or "일사량" in c or "radiation_sum" in l)
+        date_idx = find_col(lambda c, l: l in ("time", "date", "날짜", "일자", "관측일") or c == "일시" or l.startswith("일시("))
+        mj_idx = find_col(lambda c, l: "shortwave_radiation_sum" in l or "일사량" in c or "radiation_sum" in l or l in ("mj", "mj_out", "rad_mj"))
         if date_idx >= 0 and mj_idx >= 0:
             station_name_idx = find_col(lambda c, l: c == "지점명" or "지점명" in l or l == "station_name")
             station_code_idx = find_col(lambda c, l: c in ("지점", "지점번호") or l == "station")
-            temp_idx = find_col(lambda c, l: "temperature_2m_mean" in l or "평균기온" in c or ("기온" in c and "최고" not in c and "최저" not in c))
-            rh_idx = find_col(lambda c, l: "relative_humidity_2m_mean" in l or "평균상대습도" in c or "평균 상대습도" in c or "상대습도" in c)
+            temp_idx = find_col(lambda c, l: "temperature_2m_mean" in l or "평균기온" in c or l in ("t_mean", "t24", "temp", "temperature") or ("기온" in c and "최고" not in c and "최저" not in c))
+            rh_idx = find_col(lambda c, l: "relative_humidity_2m_mean" in l or "평균상대습도" in c or "평균 상대습도" in c or "상대습도" in c or l in ("rh", "rh_mean", "humidity"))
             mj_header = cells[mj_idx]
             is_kwh = bool(re.search(r"kwh", mj_header, re.IGNORECASE))
             is_open_meteo = any("shortwave_radiation_sum" in l or l == "time" for l in low)
@@ -814,6 +938,8 @@ def load_weather_csv(path: Path) -> Dict[str, Dict[str, Any]]:
             buckets[station_key] = {
                 "station_label": station_label,
                 "daily": {},
+                "dailyTemp": {},
+                "dailyRh": {},
                 "t_sum": [0.0] * 12,
                 "t_cnt": [0] * 12,
                 "rh_sum": [0.0] * 12,
@@ -837,13 +963,15 @@ def load_weather_csv(path: Path) -> Dict[str, Dict[str, Any]]:
 
         if 0 <= cols["temp_idx"] < len(cells):
             tv = to_float(cells[cols["temp_idx"]])
-            if tv is not None and 0 <= m_idx < 12:
+            if tv is not None and -40.0 <= tv <= 60.0 and 0 <= m_idx < 12:
+                b["dailyTemp"][d_str] = round(tv, 2)
                 b["t_sum"][m_idx] += tv
                 b["t_cnt"][m_idx] += 1
 
         if 0 <= cols["rh_idx"] < len(cells):
             hv = to_float(cells[cols["rh_idx"]])
             if hv is not None and 0.0 <= hv <= 100.0 and 0 <= m_idx < 12:
+                b["dailyRh"][d_str] = round(hv, 1)
                 b["rh_sum"][m_idx] += hv
                 b["rh_cnt"][m_idx] += 1
 
@@ -859,6 +987,10 @@ def load_weather_csv(path: Path) -> Dict[str, Dict[str, Any]]:
             "lat": meta_lat,
             "lon": meta_lon,
             "daily": b["daily"],
+            "dailyTemp": b["dailyTemp"],
+            "dailyRh": b["dailyRh"],
+            "minDate": b["min_date"],
+            "maxDate": b["max_date"],
             "monthlyTemp": [round(b["t_sum"][i] / b["t_cnt"][i], 1) if b["t_cnt"][i] > 0 else None for i in range(12)],
             "monthlyRh": [round(b["rh_sum"][i] / b["rh_cnt"][i], 1) if b["rh_cnt"][i] > 0 else None for i in range(12)],
         })
@@ -900,17 +1032,79 @@ def hydrate_custom_city(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if total_cnt == 0:
         return None
 
+    clean_daily_temp: Dict[str, float] = {}
+    cal_t_sum: Dict[str, float] = {}
+    cal_t_cnt: Dict[str, int] = {}
+    raw_daily_temp = raw.get("dailyTemp")
+    if isinstance(raw_daily_temp, dict):
+        for d_str, val in raw_daily_temp.items():
+            tv = to_float(val)
+            if tv is not None and re.match(r"^\d{4}-\d{2}-\d{2}$", str(d_str)):
+                clean_daily_temp[str(d_str)] = tv
+                mmdd = str(d_str)[5:]
+                cal_t_sum[mmdd] = cal_t_sum.get(mmdd, 0.0) + tv
+                cal_t_cnt[mmdd] = cal_t_cnt.get(mmdd, 0) + 1
+
+    clean_daily_rh: Dict[str, float] = {}
+    cal_rh_sum: Dict[str, float] = {}
+    cal_rh_cnt: Dict[str, int] = {}
+    raw_daily_rh = raw.get("dailyRh")
+    if isinstance(raw_daily_rh, dict):
+        for d_str, val in raw_daily_rh.items():
+            hv = to_float(val)
+            if hv is not None and 0.0 <= hv <= 100.0 and re.match(r"^\d{4}-\d{2}-\d{2}$", str(d_str)):
+                clean_daily_rh[str(d_str)] = hv
+                mmdd = str(d_str)[5:]
+                cal_rh_sum[mmdd] = cal_rh_sum.get(mmdd, 0.0) + hv
+                cal_rh_cnt[mmdd] = cal_rh_cnt.get(mmdd, 0) + 1
+
+    sorted_dates = sorted(clean_daily.keys())
     overall_avg = total_sum / total_cnt
     cal_fallback = {k: round(cal_sum[k] / cal_cnt[k], 3) for k in cal_sum}
+    cal_temp_fallback = {k: round(cal_t_sum[k] / cal_t_cnt[k], 2) for k in cal_t_sum}
+    cal_rh_fallback = {k: round(cal_rh_sum[k] / cal_rh_cnt[k], 1) for k in cal_rh_sum}
     monthly = [
         round(m_sum[i] / m_cnt[i], 3) if m_cnt[i] > 0 else round(overall_avg, 3)
         for i in range(12)
     ]
+
+    iso_mj_sum: Dict[str, float] = {}
+    iso_mj_cnt: Dict[str, int] = {}
+    for d_str, mj in clean_daily.items():
+        ic = parse_date(d_str).isocalendar()
+        yk = f"{ic[0]}-W{ic[1]:02d}"
+        iso_mj_sum[yk] = iso_mj_sum.get(yk, 0.0) + mj
+        iso_mj_cnt[yk] = iso_mj_cnt.get(yk, 0) + 1
+    iso_t_sum: Dict[str, float] = {}
+    iso_t_cnt: Dict[str, int] = {}
+    for d_str, tv in clean_daily_temp.items():
+        ic = parse_date(d_str).isocalendar()
+        yk = f"{ic[0]}-W{ic[1]:02d}"
+        iso_t_sum[yk] = iso_t_sum.get(yk, 0.0) + tv
+        iso_t_cnt[yk] = iso_t_cnt.get(yk, 0) + 1
+    iso_rh_sum: Dict[str, float] = {}
+    iso_rh_cnt: Dict[str, int] = {}
+    for d_str, hv in clean_daily_rh.items():
+        ic = parse_date(d_str).isocalendar()
+        yk = f"{ic[0]}-W{ic[1]:02d}"
+        iso_rh_sum[yk] = iso_rh_sum.get(yk, 0.0) + hv
+        iso_rh_cnt[yk] = iso_rh_cnt.get(yk, 0) + 1
+
     return {
         "id": str(raw.get("id", "custom")),
         "name": str(raw.get("name") or raw.get("stationName") or raw.get("id", "custom")),
+        "sourceType": str(raw.get("sourceType") or "관측 기상"),
+        "dateRange": [sorted_dates[0], sorted_dates[-1]],
+        "dailyDays": len(clean_daily),
         "daily": clean_daily,
+        "dailyTemp": clean_daily_temp,
+        "dailyRh": clean_daily_rh,
+        "isoWeekly": {k: round(iso_mj_sum[k] / iso_mj_cnt[k], 3) for k in iso_mj_sum},
+        "isoWeeklyTemp": {k: round(iso_t_sum[k] / iso_t_cnt[k], 2) for k in iso_t_sum},
+        "isoWeeklyRh": {k: round(iso_rh_sum[k] / iso_rh_cnt[k], 1) for k in iso_rh_sum},
         "calFallback": cal_fallback,
+        "calTempFallback": cal_temp_fallback,
+        "calRhFallback": cal_rh_fallback,
         "overallAvg": round(overall_avg, 3),
         "monthly": monthly,
         "monthlyTemp": raw.get("monthlyTemp") or [None] * 12,
@@ -922,25 +1116,52 @@ def apply_weather_dataset_to_plan(
     ds: Dict[str, Any],
     config: Dict[str, Any],
     week_rows: List[Dict[str, Any]],
+    match_stats: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
-    """기상 관측 DB(원시 날짜 1:1 매칭 → MM-DD 평균 폴백)를 주별 행의 mj에 반영"""
+    """기상 관측 DB(원시 date 1:1 매칭 -> MM-DD 평년 평균 -> 월평균 폴백)를 주별 행의 mj에 반영"""
     periods = plan_periods(str(config["start"]), str(config["harvestEnd"]))
     out_rows = [dict(r) for r in week_rows]
+    exact_days = 0
+    mmdd_days = 0
+    monthly_days = 0
+    matched_weeks = 0
+
     for idx, p in enumerate(periods):
         if idx >= len(out_rows):
             break
         mj_sum = 0.0
+        wk_matched = False
         for j in range(p["days"]):
             dt = p["at"] + timedelta(days=j)
             d_str = dt.isoformat()
             if d_str in ds["daily"]:
                 mj_val = ds["daily"][d_str]
+                exact_days += 1
+                wk_matched = True
             elif d_str[5:] in ds["calFallback"]:
                 mj_val = ds["calFallback"][d_str[5:]]
+                mmdd_days += 1
+                wk_matched = True
             else:
                 mj_val = ds["monthly"][dt.month - 1]
+                monthly_days += 1
             mj_sum += mj_val
+        if wk_matched:
+            matched_weeks += 1
         out_rows[idx]["mj"] = round(mj_sum / p["days"], 3)
+
+    if match_stats is not None:
+        match_stats.update({
+            "station": ds.get("name", "-"),
+            "source_type": ds.get("sourceType", "기상 CSV"),
+            "date_range": ds.get("dateRange", []),
+            "daily_days": ds.get("dailyDays", len(ds.get("daily") or {})),
+            "exact_date_matches": exact_days,
+            "mmdd_fallback_matches": mmdd_days,
+            "monthly_fallback_matches": monthly_days,
+            "matched_weeks": matched_weeks,
+            "total_weeks": len(periods),
+        })
     return out_rows
 
 
@@ -1273,7 +1494,21 @@ CALIB_EXACT_ALIASES: Dict[str, str] = {
     "house": "zone_id",
     "온실": "zone_id",
     "실험구": "zone_id",
-    # 주차/시점
+    "지점": "zone_id",
+    "지점명": "zone_id",
+    "station": "zone_id",
+    "stationname": "zone_id",
+    # 연/월/주차/날짜 (공통 시간 연결 키)
+    "year": "year",
+    "연도": "year",
+    "년도": "year",
+    "yr": "year",
+    "month": "month",
+    "월": "month",
+    "mon": "month",
+    "isoweek": "iso_week",
+    "iso_week": "iso_week",
+    "연주차": "iso_week",
     "week_no": "week_no",
     "weekno": "week_no",
     "week": "week_no",
@@ -1281,10 +1516,13 @@ CALIB_EXACT_ALIASES: Dict[str, str] = {
     "주": "week_no",
     "wk": "week_no",
     "date": "date",
+    "time": "date",
     "start": "date",
     "startdate": "date",
     "일자": "date",
     "날짜": "date",
+    "일시": "date",
+    "관측일": "date",
     "시작일": "date",
     "수확일": "date",
     # 타깃: 실측 수확량
@@ -1294,6 +1532,7 @@ CALIB_EXACT_ALIASES: Dict[str, str] = {
     "obskg": "y_actual",
     "실측수확량": "y_actual",
     "실측수확량(kg/m2)": "y_actual",
+    "실측수확량(kg/m^2)": "y_actual",
     "실측수확량(kg/㎡)": "y_actual",
     "실측수확": "y_actual",
     "실측수확(kg/㎡)": "y_actual",
@@ -1302,6 +1541,8 @@ CALIB_EXACT_ALIASES: Dict[str, str] = {
     "actual_yield": "y_actual",
     "actualyield": "y_actual",
     "obs_yield": "y_actual",
+    "obsyield": "y_actual",
+    "yield": "y_actual",
     "수확량": "y_actual",
     "실측": "y_actual",
     # 실측 보조 관측치
@@ -1339,6 +1580,10 @@ CALIB_EXACT_ALIASES: Dict[str, str] = {
     "mjout": "mj_out",
     "rad_mj": "mj_out",
     "radmj": "mj_out",
+    "radiation": "mj_out",
+    "shortwaveradiationsum": "mj_out",
+    "일사량": "mj_out",
+    "일사량(mj/m2)": "mj_out",
     "외부일사": "mj_out",
     "실외일사": "mj_out",
     "실외일사(mj/㎡/일)": "mj_out",
@@ -1351,6 +1596,10 @@ CALIB_EXACT_ALIASES: Dict[str, str] = {
     "tmean": "t_mean",
     "t24": "t_mean",
     "t24(℃)": "t_mean",
+    "temp": "t_mean",
+    "temperature": "t_mean",
+    "temperature2mmean": "t_mean",
+    "기온": "t_mean",
     "평균온도": "t_mean",
     "일평균온도": "t_mean",
     "평균기온": "t_mean",
@@ -1369,6 +1618,9 @@ CALIB_EXACT_ALIASES: Dict[str, str] = {
     "rh_mean": "rh_mean",
     "rhmean": "rh_mean",
     "rh": "rh_mean",
+    "humidity": "rh_mean",
+    "relativehumidity2mmean": "rh_mean",
+    "평균상대습도": "rh_mean",
     "상대습도": "rh_mean",
     "상대습도(%)": "rh_mean",
     "습도": "rh_mean",
@@ -1669,10 +1921,14 @@ def _parse_masterplan_grid(
         s_date = normalize_weather_date(cells[1])
         if not s_date:
             s_date = (parse_date(str(start_str)) + timedelta(days=(int(wk_no) - 1) * 7)).isoformat()
+        tk = extract_time_keys(raw_date=s_date, week_no=int(round(wk_no)))
         records.append({
-            "zone_id": zone_label or default_zone,
-            "week_no": int(round(wk_no)),
-            "date": s_date,
+            "zone_id": normalize_zone_id(zone_label, default_zone),
+            "week_no": tk["week_no"],
+            "date": tk["date"],
+            "year": tk["year"],
+            "month": tk["month"],
+            "iso_week": tk["iso_week"],
             "y_actual": y_act,
             "mj_out": _sanitize_calib_numeric("mj_out", to_float(cells[4])),
             "t_mean": _sanitize_calib_numeric("t_mean", to_float(cells[5])),
@@ -1735,6 +1991,9 @@ def _parse_flexible_calib_grid(
             "zone_id": None,
             "week_no": None,
             "date": None,
+            "year": None,
+            "month": None,
+            "iso_week": None,
             "y_actual": None,
             "_source_file": src_name,
             "_has_rich_features": bool(mapped_rich),
@@ -1748,11 +2007,23 @@ def _parse_flexible_calib_grid(
                 if not raw_val:
                     continue
                 if canon == "zone_id":
-                    rec["zone_id"] = raw_val
+                    rec["zone_id"] = normalize_zone_id(raw_val, default_zone)
                 elif canon == "date":
                     d_norm = normalize_weather_date(raw_val)
                     if d_norm:
                         rec["date"] = d_norm
+                elif canon == "year":
+                    yr_num = to_float(re.sub(r"[^0-9.-]", "", raw_val))
+                    if yr_num is not None and 1900 <= int(round(yr_num)) <= 2199:
+                        rec["year"] = int(round(yr_num))
+                elif canon == "month":
+                    mo_num = to_float(re.sub(r"[^0-9.-]", "", raw_val))
+                    if mo_num is not None and 1 <= int(round(mo_num)) <= 12:
+                        rec["month"] = int(round(mo_num))
+                elif canon == "iso_week":
+                    iw_num = to_float(re.sub(r"[^0-9.-]", "", raw_val))
+                    if iw_num is not None and 1 <= int(round(iw_num)) <= 53:
+                        rec["iso_week"] = int(round(iw_num))
                 elif canon == "week_no":
                     wn_num = to_float(re.sub(r"[^0-9.-]", "", raw_val))
                     if wn_num is not None and int(round(wn_num)) >= 1:
@@ -1785,6 +2056,21 @@ def _parse_flexible_calib_grid(
                     if val is not None:
                         rec[fname] = val
 
+        # 공통 시간 키 파생(date -> year, month, iso_week)
+        tk = extract_time_keys(
+            raw_date=rec.get("date"),
+            year=rec.get("year"),
+            month=rec.get("month"),
+            iso_week=rec.get("iso_week"),
+            week_no=rec.get("week_no"),
+        )
+        rec["date"] = tk["date"]
+        rec["year"] = tk["year"]
+        rec["month"] = tk["month"]
+        rec["iso_week"] = tk["iso_week"]
+        if rec["week_no"] is None and tk["week_no"] is not None:
+            rec["week_no"] = tk["week_no"]
+
         if rec["week_no"] is None and rec["date"] is None:
             stats["skipped_invalid"] += 1
             continue
@@ -1796,8 +2082,7 @@ def _parse_flexible_calib_grid(
             stats["skipped_invalid"] += 1
             continue
 
-        if not rec["zone_id"]:
-            rec["zone_id"] = default_zone
+        rec["zone_id"] = normalize_zone_id(rec.get("zone_id"), default_zone)
         records_out.append(rec)
 
     return records_out, stats
@@ -1870,7 +2155,7 @@ def merge_and_deduplicate_calib_records(
     records: List[Dict[str, Any]],
 ) -> Tuple[List[Dict[str, Any]], int]:
     """
-    다중 CSV/Excel에서 수집된 레코드를 (zone_id, date 또는 week_no) 키로 중복 정리한다.
+    다중 CSV/Excel에서 수집된 레코드를 표준 연결 키 (zone_id, date 또는 year+week_no)로 중복 정리한다.
     정렬 순서(파일명 순 -> 행 순) 기준 뒤쪽(최신) 파일 값으로 병합/갱신한다.
     """
     merged_map: Dict[Tuple[str, str], Dict[str, Any]] = {}
@@ -1878,32 +2163,48 @@ def merge_and_deduplicate_calib_records(
     duplicate_count = 0
 
     for rec in records:
-        z_key = str(rec.get("zone_id") or "Zone_A").strip()
-        if rec.get("date"):
-            t_key = f"d:{rec['date']}"
+        z_norm = normalize_zone_id(rec.get("zone_id"), "Zone_A")
+        z_key = z_norm.lower()
+        tk = extract_time_keys(
+            raw_date=rec.get("date"),
+            year=rec.get("year"),
+            month=rec.get("month"),
+            iso_week=rec.get("iso_week"),
+            week_no=rec.get("week_no"),
+        )
+        if tk["date"]:
+            t_key = f"d:{tk['date']}"
+        elif rec.get("week_no") is not None and tk.get("year") is not None:
+            t_key = f"yw:{int(tk['year'])}-{int(rec['week_no'])}"
         elif rec.get("week_no") is not None:
             t_key = f"w:{int(rec['week_no'])}"
         else:
             continue
 
+        rec_clean = dict(rec)
+        rec_clean["zone_id"] = z_norm
+        for k_fld in ("date", "year", "month", "iso_week"):
+            if tk.get(k_fld) is not None:
+                rec_clean[k_fld] = tk[k_fld]
+
         key = (z_key, t_key)
         if key not in merged_map:
-            merged_map[key] = dict(rec)
+            merged_map[key] = rec_clean
             ordered_keys.append(key)
         else:
             duplicate_count += 1
             existing = merged_map[key]
-            for fld, val in rec.items():
+            for fld, val in rec_clean.items():
                 if fld.startswith("_"):
                     continue
                 if val is not None:
                     existing[fld] = val
-            existing["_source_file"] = rec.get("_source_file", existing.get("_source_file"))
-            existing["_has_rich_features"] = bool(existing.get("_has_rich_features") or rec.get("_has_rich_features"))
+            existing["_source_file"] = rec_clean.get("_source_file", existing.get("_source_file"))
+            existing["_has_rich_features"] = bool(existing.get("_has_rich_features") or rec_clean.get("_has_rich_features"))
 
     merged_list = [merged_map[k] for k in ordered_keys]
 
-    # 구역별로 날짜/주차 오름차순 정렬 및 누락 week_no 보완
+    # 구역별로 날짜/주차 오름차순 정렬 및 누락 time key(week_no, year, month, iso_week) 보완
     by_zone: Dict[str, List[Dict[str, Any]]] = {}
     for item in merged_list:
         by_zone.setdefault(str(item["zone_id"]), []).append(item)
@@ -1913,6 +2214,7 @@ def merge_and_deduplicate_calib_records(
         z_items = by_zone[z_name]
         z_items.sort(key=lambda r: (
             str(r.get("date") or "9999-99-99"),
+            int(r.get("year") if r.get("year") is not None else 9999),
             int(r.get("week_no") if r.get("week_no") is not None else 10**9),
         ))
         dated_vals = [parse_date(r["date"]) for r in z_items if r.get("date")]
@@ -1923,6 +2225,17 @@ def merge_and_deduplicate_calib_records(
                     r["week_no"] = ((parse_date(r["date"]) - min_dt).days // 7) + 1
                 else:
                     r["week_no"] = seq_idx + 1
+            tk2 = extract_time_keys(
+                raw_date=r.get("date"),
+                year=r.get("year"),
+                month=r.get("month"),
+                iso_week=r.get("iso_week"),
+                week_no=r.get("week_no"),
+                default_start_date=min_dt.isoformat() if min_dt is not None else None,
+            )
+            for k_fld in ("date", "year", "month", "iso_week"):
+                if r.get(k_fld) is None and tk2.get(k_fld) is not None:
+                    r[k_fld] = tk2[k_fld]
             final_sorted.append(r)
 
     return final_sorted, duplicate_count
@@ -2006,31 +2319,42 @@ def apply_calib_records_to_periods(
     records: List[Dict[str, Any]],
     config: Dict[str, Any],
     base_calib_rows: Optional[List[Dict[str, Optional[float]]]] = None,
+    match_stats: Optional[Dict[str, Any]] = None,
 ) -> Tuple[List[Dict[str, Optional[float]]], List[Dict[str, Any]]]:
     """
-    수집·병합된 실측 레코드 중 현재 시뮬레이션 작기(periods)에 매칭되는 행을 calib_rows에 주입하고,
-    매칭되지 않은 나머지 타 구역/타 시점 레코드는 별도 리스트(unmatched)로 반환한다.
+    수집·병합된 실측 레코드를 표준 시간 키(1순위 date 구간, 2순위 week_no)로 계획 작기(periods)에 매칭하고,
+    타 구역/타 시점 레코드는 별도 리스트(unmatched)로 반환한다.
     """
     periods = plan_periods(str(config["start"]), str(config["harvestEnd"]))
     out = _normalize_calib_rows(base_calib_rows, len(periods))
     unmatched: List[Dict[str, Any]] = []
+    date_matched = 0
+    week_fallback_matched = 0
 
     for rec in records:
         w_idx = -1
+        matched_by = ""
         if rec.get("date"):
             dt = parse_date(str(rec["date"]))
             for idx, p in enumerate(periods):
                 if p["at"] <= dt < p["at"] + timedelta(days=p["days"]):
                     w_idx = idx
+                    matched_by = "date"
                     break
         elif rec.get("week_no") is not None:
             wn = int(rec["week_no"])
             if 1 <= wn <= len(periods):
                 w_idx = wn - 1
+                matched_by = "week_no"
 
         if w_idx < 0 or w_idx >= len(periods):
             unmatched.append(rec)
             continue
+
+        if matched_by == "date":
+            date_matched += 1
+        elif matched_by == "week_no":
+            week_fallback_matched += 1
 
         if rec.get("y_actual") is not None:
             out[w_idx]["obsKg"] = float(rec["y_actual"])
@@ -2041,21 +2365,84 @@ def apply_calib_records_to_periods(
         if rec.get("t_mean") is not None:
             out[w_idx]["obsT24"] = float(rec["t_mean"])
 
+    if match_stats is not None:
+        match_stats["plan_date_matched"] = match_stats.get("plan_date_matched", 0) + date_matched
+        match_stats["plan_week_fallback"] = match_stats.get("plan_week_fallback", 0) + week_fallback_matched
+        match_stats["plan_matched_rows"] = match_stats.get("plan_matched_rows", 0) + date_matched + week_fallback_matched
+        match_stats["unmatched_to_extra"] = len(unmatched)
+
     return out, unmatched
+
+
+def _lookup_weather_values(
+    weather_ds: Optional[Dict[str, Any]],
+    wk_date: str,
+    m_idx: int,
+    match_stats: Optional[Dict[str, Any]] = None,
+) -> Tuple[Optional[float], Optional[float], Optional[float]]:
+    """기상 DB에서 (date 1:1 -> year+iso_week -> MM-DD 평년 -> 월평균) 순서로 일사량·기온·상대습도 조회"""
+    if weather_ds is None:
+        return None, None, None
+
+    mmdd = wk_date[5:]
+    ic = parse_date(wk_date).isocalendar()
+    yw_key = f"{ic[0]}-W{ic[1]:02d}"
+
+    mj_out: Optional[float] = None
+    if wk_date in weather_ds.get("daily", {}):
+        mj_out = weather_ds["daily"][wk_date]
+        if match_stats is not None:
+            match_stats["exact_date_matches"] = match_stats.get("exact_date_matches", 0) + 1
+    elif yw_key in weather_ds.get("isoWeekly", {}):
+        mj_out = weather_ds["isoWeekly"][yw_key]
+        if match_stats is not None:
+            match_stats["exact_date_matches"] = match_stats.get("exact_date_matches", 0) + 1
+            match_stats["iso_week_matches"] = match_stats.get("iso_week_matches", 0) + 1
+    elif mmdd in weather_ds.get("calFallback", {}):
+        mj_out = weather_ds["calFallback"][mmdd]
+        if match_stats is not None:
+            match_stats["mmdd_fallback_matches"] = match_stats.get("mmdd_fallback_matches", 0) + 1
+    elif 0 <= m_idx < len(weather_ds.get("monthly", [])):
+        mj_out = weather_ds["monthly"][m_idx]
+        if match_stats is not None:
+            match_stats["monthly_fallback_matches"] = match_stats.get("monthly_fallback_matches", 0) + 1
+
+    t_val: Optional[float] = None
+    if wk_date in weather_ds.get("dailyTemp", {}):
+        t_val = weather_ds["dailyTemp"][wk_date]
+    elif yw_key in weather_ds.get("isoWeeklyTemp", {}):
+        t_val = weather_ds["isoWeeklyTemp"][yw_key]
+    elif mmdd in weather_ds.get("calTempFallback", {}):
+        t_val = weather_ds["calTempFallback"][mmdd]
+    elif 0 <= m_idx < len(weather_ds.get("monthlyTemp", [])):
+        t_val = weather_ds["monthlyTemp"][m_idx]
+
+    rh_val: Optional[float] = None
+    if wk_date in weather_ds.get("dailyRh", {}):
+        rh_val = weather_ds["dailyRh"][wk_date]
+    elif yw_key in weather_ds.get("isoWeeklyRh", {}):
+        rh_val = weather_ds["isoWeeklyRh"][yw_key]
+    elif mmdd in weather_ds.get("calRhFallback", {}):
+        rh_val = weather_ds["calRhFallback"][mmdd]
+    elif 0 <= m_idx < len(weather_ds.get("monthlyRh", [])):
+        rh_val = weather_ds["monthlyRh"][m_idx]
+
+    return mj_out, t_val, rh_val
 
 
 def build_tabular_ml_rows(
     records: List[Dict[str, Any]],
     default_start_date: str = "2027-01-01",
     weather_ds: Optional[Dict[str, Any]] = None,
+    match_stats: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     """
     다중 실측 CSV(환경·수확량 로그) 레코드를 구역(zone_id)별로 그룹핑하여
-    HTML 27개 피처(calc_physiology · 이동평균 ma_3week · 누적광합성 cum_p_n_8w) 규격으로 변환한다.
+    표준 시간 키(date, year, month, iso_week, week_no)와 HTML 27개 피처(FEATURES) 순서 규격으로 변환한다.
     """
     by_zone: Dict[str, List[Dict[str, Any]]] = {}
     for rec in records:
-        z_name = str(rec.get("zone_id") or "Zone_A")
+        z_name = normalize_zone_id(rec.get("zone_id"), "Zone_A")
         by_zone.setdefault(z_name, []).append(rec)
 
     all_out: List[Dict[str, Any]] = []
@@ -2070,19 +2457,25 @@ def build_tabular_ml_rows(
 
         for idx, r in enumerate(z_recs):
             wk = int(r.get("week_no") or (idx + 1))
-            wk_date = str(r.get("date") or (start_dt + timedelta(days=max(wk - 1, 0) * 7)).isoformat())
+            tk = extract_time_keys(
+                raw_date=r.get("date"),
+                year=r.get("year"),
+                month=r.get("month"),
+                iso_week=r.get("iso_week"),
+                week_no=wk,
+                default_start_date=start_dt.isoformat(),
+            )
+            wk_date = str(tk["date"] or (start_dt + timedelta(days=max(wk - 1, 0) * 7)).isoformat())
             dt_obj = parse_date(wk_date)
+            iso_cal = dt_obj.isocalendar()
             m_idx = dt_obj.month - 1
             env_fb = STANDARD_ENV_MONTHS[m_idx] if 0 <= m_idx < 12 else STANDARD_ENV_MONTHS[0]
 
+            w_mj, w_temp, w_rh = _lookup_weather_values(weather_ds, wk_date, m_idx, match_stats=match_stats)
+
             mj_out = to_float(r.get("mj_out"))
-            if mj_out is None and weather_ds is not None:
-                if wk_date in weather_ds["daily"]:
-                    mj_out = weather_ds["daily"][wk_date]
-                elif wk_date[5:] in weather_ds["calFallback"]:
-                    mj_out = weather_ds["calFallback"][wk_date[5:]]
-                else:
-                    mj_out = weather_ds["monthly"][m_idx]
+            if mj_out is None and w_mj is not None:
+                mj_out = w_mj
 
             dli_daily = to_float(r.get("dli_daily"))
             if dli_daily is None and mj_out is not None:
@@ -2094,11 +2487,16 @@ def build_tabular_ml_rows(
             if mj_out is None:
                 mj_out = dli_daily / (PAR_FACTOR_DEFAULT * 0.70)
 
-            t_mean = to_float(r.get("t_mean"), env_fb["temp"]) or env_fb["temp"]
+            t_mean = to_float(r.get("t_mean"))
+            if t_mean is None:
+                t_mean = w_temp if w_temp is not None else env_fb["temp"]
             t_day = to_float(r.get("t_day"), round(t_mean + 2.25, 1)) or round(t_mean + 2.25, 1)
             t_night = to_float(r.get("t_night"), round(t_mean - 2.25, 1)) or round(t_mean - 2.25, 1)
             dif = to_float(r.get("dif"), t_day - t_night) or (t_day - t_night)
-            rh_mean = to_float(r.get("rh_mean"), env_fb["rh"]) or env_fb["rh"]
+
+            rh_mean = to_float(r.get("rh_mean"))
+            if rh_mean is None:
+                rh_mean = w_rh if w_rh is not None else env_fb["rh"]
             co2_mean = to_float(r.get("co2_mean"), env_fb["co2"]) or env_fb["co2"]
 
             phys = calc_physiology(t_mean, rh_mean, co2_mean, dif=dif, dli=dli_daily)
@@ -2127,6 +2525,9 @@ def build_tabular_ml_rows(
                 "week_no": wk,
                 "start": wk_date,
                 "date": wk_date,
+                "year": dt_obj.year,
+                "month": dt_obj.month,
+                "iso_week": int(iso_cal[1]),
                 "y_actual": y_act,
                 "orig_kg_sim": float(orig_sim),
                 "adj_kg_sim": float(adj_sim),
@@ -2167,11 +2568,13 @@ def build_tabular_ml_rows(
 def build_ml_rows_from_simulation(
     sim: Dict[str, Any],
     calib_rows: List[Dict[str, Optional[float]]],
+    zone_id: str = "Zone_A",
 ) -> List[Dict[str, Any]]:
     harvest = sim["harvest"]
     obs_history: List[float] = []
     pn_history: List[float] = []
     rows_ml: List[Dict[str, Any]] = []
+    z_clean = normalize_zone_id(zone_id, "Zone_A")
 
     for hi, h in enumerate(harvest):
         ob = calib_rows[hi] if hi < len(calib_rows) else {}
@@ -2186,12 +2589,18 @@ def build_ml_rows_from_simulation(
         obs_history.append(y_actual if y_actual is not None else float(h["adjKg"]))
 
         has_harvest_potential = (float(h["adjKg"]) > 1e-6) or (float(h["origKg"]) > 1e-6) or (y_actual is not None)
+        dt_at: date = h["at"]
+        iso_cal = dt_at.isocalendar()
 
         rows_ml.append({
+            "zone_id": z_clean,
             "week": int(h["week"]),
             "week_no": int(h["week"]),
-            "start": h["at"].isoformat(),
-            "date": h["at"].isoformat(),
+            "start": dt_at.isoformat(),
+            "date": dt_at.isoformat(),
+            "year": dt_at.year,
+            "month": dt_at.month,
+            "iso_week": int(iso_cal[1]),
             "y_actual": y_actual,
             "orig_kg_sim": float(h["origKg"]),
             "adj_kg_sim": float(h["adjKg"]),
@@ -2561,11 +2970,15 @@ def fit_and_predict_ml(
             bias_sum += err
             obs_eval_cnt += 1
 
+        tk_row = extract_time_keys(raw_date=r.get("date"), week_no=wk)
         predictions.append({
             "week": wk,
             "week_no": wk,
             "start": r["start"],
             "date": r["date"],
+            "year": r.get("year") or tk_row.get("year"),
+            "month": r.get("month") or tk_row.get("month"),
+            "iso_week": r.get("iso_week") or tk_row.get("iso_week"),
             "y_pred": y_hat_round,
             "pred": y_hat_round,
             "yield": y_hat_round,
@@ -2659,16 +3072,20 @@ def auto_discover_input() -> Tuple[Optional[str], Optional[Path]]:
 
 
 def _select_target_zone_from_records(records: List[Dict[str, Any]], requested_zone: Optional[str]) -> str:
-    zones = sorted({str(r.get("zone_id") or "Zone_A") for r in records})
+    zones = sorted({normalize_zone_id(r.get("zone_id"), "Zone_A") for r in records})
     if not zones:
-        return requested_zone or "Zone_A"
-    if requested_zone and requested_zone in zones:
-        return requested_zone
+        return normalize_zone_id(requested_zone, "Zone_A")
+    if requested_zone:
+        req_norm = normalize_zone_id(requested_zone, "Zone_A").lower()
+        for z in zones:
+            if z.lower() == req_norm:
+                return z
+        return normalize_zone_id(requested_zone, "Zone_A")
     if len(zones) == 1:
         return zones[0]
 
     def zone_rank(z: str) -> Tuple[str, int, int, str]:
-        zr = [r for r in records if str(r.get("zone_id") or "") == z]
+        zr = [r for r in records if normalize_zone_id(r.get("zone_id"), "Zone_A").lower() == z.lower()]
         max_dt = max((str(r.get("date") or "") for r in zr), default="")
         obs_cnt = sum(1 for r in zr if r.get("y_actual") is not None)
         return (max_dt, obs_cnt, len(zr), z)
@@ -2763,37 +3180,80 @@ def run_pipeline(
         stations = load_weather_csv(Path(weather_csv_path))
         weather_ds = stations.get(station) if (station and station in stations) else next(iter(stations.values()))
 
-    # 3) 파이프라인 분기
+    weather_match_stats: Dict[str, Any] = {
+        "exact_date_matches": 0,
+        "iso_week_matches": 0,
+        "mmdd_fallback_matches": 0,
+        "monthly_fallback_matches": 0,
+    }
+    calib_match_stats: Dict[str, Any] = {
+        "plan_matched_rows": 0,
+        "plan_date_matched": 0,
+        "plan_week_fallback": 0,
+        "unmatched_to_extra": 0,
+    }
+    plan_meta: Dict[str, Any] = {
+        "source": "tabular_or_legacy",
+        "zone_label": None,
+        "crop_start": season_start_date,
+        "harvest_end": harvest_end_date,
+        "plan_weeks": 0,
+    }
+
+    # 3) 파이프라인 분기 (공통 연결 키 기반 기상 · 계획 · 실적 통합)
     if plan_data is not None:
         config = plan_data["config"]
         week_rows = plan_data["week_rows"]
         env_months = plan_data["env_months"]
         calib_rows = plan_data["calib_rows"]
-        resolved_zone = zone_id or plan_data["zone_label"]
+        resolved_zone = normalize_zone_id(zone_id, plan_data["zone_label"]) if zone_id else plan_data["zone_label"]
         source_kind = plan_data["source"]
+        plan_meta = {
+            "source": plan_data["source"],
+            "zone_label": plan_data["zone_label"],
+            "crop_start": str(config["start"]),
+            "harvest_end": str(config["harvestEnd"]),
+            "plan_weeks": len(week_rows),
+        }
 
         if weather_ds is not None:
-            week_rows = apply_weather_dataset_to_plan(weather_ds, config, week_rows)
-            resolved_zone = zone_id or weather_ds["name"]
+            week_rows = apply_weather_dataset_to_plan(weather_ds, config, week_rows, match_stats=weather_match_stats)
+            if not zone_id:
+                resolved_zone = weather_ds["name"]
             source_kind += "+weather_csv"
 
         if has_dir_records:
+            single_dir_zone = len(dir_scan["zones"]) <= 1 and not zone_id
             target_dir_recs = [
                 r for r in dir_scan["records"]
-                if r.get("zone_id") in (resolved_zone, zone_id, "Zone_A", plan_data["zone_label"])
+                if (
+                    single_dir_zone
+                    or is_default_zone_label(r.get("zone_id"))
+                    or zones_match(r.get("zone_id"), resolved_zone, allow_default_fallback=False)
+                    or zones_match(r.get("zone_id"), plan_data["zone_label"], allow_default_fallback=False)
+                )
             ]
             other_dir_recs = [r for r in dir_scan["records"] if r not in target_dir_recs]
-            calib_rows, unmatched_target = apply_calib_records_to_periods(target_dir_recs, config, calib_rows)
+            calib_rows, unmatched_target = apply_calib_records_to_periods(
+                target_dir_recs, config, calib_rows, match_stats=calib_match_stats
+            )
             extra_raw = other_dir_recs + unmatched_target
             if extra_raw:
-                extra_train_rows = build_tabular_ml_rows(extra_raw, default_start_date=str(config["start"]), weather_ds=weather_ds)
+                extra_train_rows = build_tabular_ml_rows(
+                    extra_raw,
+                    default_start_date=str(config["start"]),
+                    weather_ds=weather_ds,
+                    match_stats=weather_match_stats if weather_ds is not None and not weather_match_stats else None,
+                )
             source_kind += f"+calib_dir({len(dir_scan['files_used'])}files)"
 
         if calib_csv_path:
             c_path = Path(calib_csv_path)
             if c_path.suffix.lower() in (".xlsx", ".xlsm", ".xls"):
                 c_recs, _ = parse_flexible_calib_file(c_path, source_label=c_path.name, default_zone=resolved_zone)
-                calib_rows, c_unmatched = apply_calib_records_to_periods(c_recs, config, calib_rows)
+                calib_rows, c_unmatched = apply_calib_records_to_periods(
+                    c_recs, config, calib_rows, match_stats=calib_match_stats
+                )
                 if c_unmatched:
                     extra_train_rows.extend(
                         build_tabular_ml_rows(c_unmatched, default_start_date=str(config["start"]), weather_ds=weather_ds)
@@ -2803,7 +3263,7 @@ def run_pipeline(
             source_kind += "+calib_file"
 
         sim = simulate_masterplan(config, week_rows, env_months, calib_rows)
-        rows_ml = build_ml_rows_from_simulation(sim, calib_rows)
+        rows_ml = build_ml_rows_from_simulation(sim, calib_rows, zone_id=resolved_zone)
 
     elif has_dir_records or calib_csv_path:
         combined_recs: List[Dict[str, Any]] = list(dir_scan["records"])
@@ -2824,18 +3284,44 @@ def run_pipeline(
             )
 
         resolved_zone = _select_target_zone_from_records(combined_recs, zone_id)
-        target_recs = [r for r in combined_recs if str(r.get("zone_id") or "") == resolved_zone]
-        other_recs = [r for r in combined_recs if str(r.get("zone_id") or "") != resolved_zone]
+        target_recs = [r for r in combined_recs if zones_match(r.get("zone_id"), resolved_zone, allow_default_fallback=False)]
+        other_recs = [r for r in combined_recs if not zones_match(r.get("zone_id"), resolved_zone, allow_default_fallback=False)]
 
         # 풍부한 환경 피처가 있거나 1~5주차부터 즉시 수확 실측이 시작되는 표 형식 데이터 여부 판별
         obs_wks = [int(r["week_no"]) for r in target_recs if r.get("y_actual") is not None and r.get("week_no") is not None]
         is_tabular_style = any(r.get("_has_rich_features") for r in target_recs) or (bool(obs_wks) and min(obs_wks) <= 5)
 
         if is_tabular_style:
-            rows_ml = build_tabular_ml_rows(target_recs, default_start_date=season_start_date, weather_ds=weather_ds)
+            rows_ml = build_tabular_ml_rows(
+                target_recs,
+                default_start_date=season_start_date,
+                weather_ds=weather_ds,
+                match_stats=weather_match_stats if weather_ds is not None else None,
+            )
             if other_recs:
-                extra_train_rows = build_tabular_ml_rows(other_recs, default_start_date=season_start_date, weather_ds=weather_ds)
+                extra_train_rows = build_tabular_ml_rows(
+                    other_recs,
+                    default_start_date=season_start_date,
+                    weather_ds=weather_ds,
+                )
+            if weather_ds is not None:
+                weather_match_stats.setdefault("station", weather_ds.get("name", "-"))
+                weather_match_stats.setdefault("source_type", weather_ds.get("sourceType", "기상 CSV"))
+                weather_match_stats.setdefault("date_range", weather_ds.get("dateRange", []))
+                weather_match_stats.setdefault("daily_days", weather_ds.get("dailyDays", 0))
+            plan_meta = {
+                "source": "tabular_calib",
+                "zone_label": resolved_zone,
+                "crop_start": str(rows_ml[0]["date"]) if rows_ml else season_start_date,
+                "harvest_end": str(rows_ml[-1]["date"]) if rows_ml else harvest_end_date,
+                "plan_weeks": len(rows_ml),
+            }
+            calib_match_stats["plan_matched_rows"] = len(target_recs)
+            calib_match_stats["plan_date_matched"] = sum(1 for r in target_recs if r.get("date"))
+            calib_match_stats["unmatched_to_extra"] = len(other_recs)
             source_kind = f"calib_dir_tabular({used_files_cnt}files)" if has_dir_records else "calib_csv_tabular"
+            if weather_ds is not None:
+                source_kind += "+weather_csv"
         else:
             # HTML [CSV 양식 받기] 형식: 날짜가 기본 작기와 다르면 관측 기간에 맞춰 시뮬레이션 작기 자동 정렬
             dated = sorted(r["date"] for r in target_recs if r.get("date"))
@@ -2863,17 +3349,26 @@ def run_pipeline(
                 for p in periods
             ]
             if weather_ds is not None:
-                week_rows = apply_weather_dataset_to_plan(weather_ds, config, week_rows)
+                week_rows = apply_weather_dataset_to_plan(weather_ds, config, week_rows, match_stats=weather_match_stats)
                 if not zone_id and resolved_zone == "Zone_A":
                     resolved_zone = weather_ds["name"]
 
-            calib_rows, unmatched_target = apply_calib_records_to_periods(target_recs, config, None)
+            calib_rows, unmatched_target = apply_calib_records_to_periods(
+                target_recs, config, None, match_stats=calib_match_stats
+            )
             extra_raw = other_recs + unmatched_target
             if extra_raw:
                 extra_train_rows = build_tabular_ml_rows(extra_raw, default_start_date=sim_start, weather_ds=weather_ds)
 
+            plan_meta = {
+                "source": "auto_sim_periods",
+                "zone_label": resolved_zone,
+                "crop_start": str(config["start"]),
+                "harvest_end": str(config["harvestEnd"]),
+                "plan_weeks": len(periods),
+            }
             sim = simulate_masterplan(config, week_rows, env_months, calib_rows)
-            rows_ml = build_ml_rows_from_simulation(sim, calib_rows)
+            rows_ml = build_ml_rows_from_simulation(sim, calib_rows, zone_id=resolved_zone)
             source_kind = f"calib_dir_sim({used_files_cnt}files)" if has_dir_records else "html_calib_csv"
             if weather_ds is not None:
                 source_kind += "+weather_csv"
@@ -2890,6 +3385,13 @@ def run_pipeline(
                 zone_id=resolved_zone,
                 season_start_date=season_start_date,
             )
+            plan_meta = {
+                "source": source_kind,
+                "zone_label": resolved_zone,
+                "crop_start": str(rows_ml[0]["date"]) if rows_ml else season_start_date,
+                "harvest_end": str(rows_ml[-1]["date"]) if rows_ml else harvest_end_date,
+                "plan_weeks": len(rows_ml),
+            }
         except FileNotFoundError as exc:
             calib_dir_note = f"'{calib_dir}' 폴더 내 *.csv/*.xlsx/*.xls 파일, " if not no_calib_dir and calib_dir else ""
             raise FileNotFoundError(
@@ -2904,6 +3406,47 @@ def run_pipeline(
         extra_train_rows=extra_train_rows,
     )
 
+    matching_summary: Dict[str, Any] = {
+        "common_keys": COMMON_KEY_FIELDS,
+        "input_order": {
+            "weather": WEATHER_INPUT_COLS,
+            "plan": PLAN_INPUT_COLS,
+            "calib": CALIB_INPUT_COLS,
+            "model_features": FEATURES,
+            "target": TARGET,
+        },
+        "weather": weather_match_stats if weather_ds is not None else {"enabled": False},
+        "plan": plan_meta,
+        "calib": {
+            "files_used_count": len(dir_scan["files_used"]),
+            "raw_rows": dir_scan["raw_rows"],
+            "merged_rows": dir_scan["merged_rows"],
+            "duplicates_merged": dir_scan["duplicates_merged"],
+            "valid_obs_rows": dir_scan["valid_obs_count"],
+            "zones_detected": dir_scan["zones"],
+            "target_zone": resolved_zone,
+            "plan_matched_rows": calib_match_stats["plan_matched_rows"],
+            "plan_date_matched": calib_match_stats["plan_date_matched"],
+            "plan_week_fallback": calib_match_stats["plan_week_fallback"],
+            "extra_train_rows": len(extra_train_rows),
+        },
+    }
+
+    print(f"[공통 연결 키] {', '.join(COMMON_KEY_FIELDS)}")
+    if weather_ds is not None:
+        print(
+            f"[기상 매칭 진단] 지점={weather_match_stats.get('station', '-')} "
+            f"| 정확 일자(date 1:1)={weather_match_stats.get('exact_date_matches', 0)}일 "
+            f"| 평년 동일일(MM-DD)={weather_match_stats.get('mmdd_fallback_matches', 0)}일 "
+            f"| 월평균 폴백={weather_match_stats.get('monthly_fallback_matches', 0)}일"
+        )
+    print(
+        f"[계획·실적 매칭 진단] 대상 구역={resolved_zone} | 계획 작기={plan_meta['crop_start']}~{plan_meta['harvest_end']}({plan_meta['plan_weeks']}주) "
+        f"| 실적 매칭={calib_match_stats['plan_matched_rows']}건(date={calib_match_stats['plan_date_matched']}, week={calib_match_stats['plan_week_fallback']}) "
+        f"| 타 구역/기간 추가 학습={len(extra_train_rows)}건"
+    )
+    print(f"[입력 변수 순서] 피처 {len(FEATURES)}개: {', '.join(FEATURES)} -> 타깃: {TARGET}")
+
     payload = {
         "zone": resolved_zone,
         "model": metrics["model_name"],
@@ -2916,6 +3459,7 @@ def run_pipeline(
         "bias": metrics["bias"],
         "source": source_kind,
         "features": FEATURES,
+        "matching_summary": matching_summary,
         "predictions": predictions,
     }
 
