@@ -387,19 +387,34 @@ def apply_sage_theme_css() -> None:
         }
 
         header[data-testid="stHeader"] {
-            background-color: rgba(238, 242, 239, 0.92) !important;
+            position: fixed !important;
+            top: 0 !important;
+            left: 0 !important;
+            right: 0 !important;
+            height: 3.1rem !important;
+            min-height: 3.1rem !important;
+            background-color: rgba(238, 242, 239, 0.94) !important;
             backdrop-filter: blur(6px);
             border-bottom: 1px solid var(--sage-border);
+            z-index: 999990 !important;
         }
 
         [data-testid="stDecoration"] {
             background-image: linear-gradient(90deg, #143f33, #1c674e, #2c8055) !important;
             height: 3px !important;
+            z-index: 999992 !important;
         }
 
+        [data-testid="stMainBlockContainer"],
         .main .block-container {
-            padding-top: 2.1rem;
-            padding-bottom: 1.75rem;
+            padding-top: 3.45rem !important;
+            padding-bottom: 1.25rem !important;
+            padding-left: 1.5rem !important;
+            padding-right: 1.5rem !important;
+        }
+
+        [data-testid="stTabs"] {
+            margin-top: 0 !important;
         }
 
         /* 2. 타이포그래피 및 구분선 */
@@ -623,30 +638,52 @@ def apply_sage_theme_css() -> None:
             box-shadow: 0 2px 10px rgba(20, 63, 51, 0.06);
         }
 
-        /* 11. 상단 타이틀 배너 (simulator.html <header>와 동일 톤) */
-        .app-hero-banner {
-            background-color: var(--sage-forest) !important;
-            color: #ffffff !important;
-            padding: 18px 24px;
-            border-radius: 14px;
-            border-bottom: 4px solid #2c8055;
-            margin-bottom: 14px;
-            box-shadow: 0 2px 10px rgba(20, 63, 51, 0.12);
+        /* 11. 최상단 헤더 바 좌측 타이틀 (Share/GitHub/메뉴 아이콘과 동일 높이) */
+        .st-topbar-brand {
+            position: fixed;
+            top: 0;
+            left: 1.4rem;
+            height: 3.1rem;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            z-index: 999991;
+            pointer-events: none;
+            max-width: calc(100vw - 280px);
+            overflow: hidden;
+            white-space: nowrap;
         }
-        .app-hero-banner .app-hero-sub {
-            color: #c2d7cb !important;
-            font-size: 12.5px;
-            line-height: 1.45;
-            margin: 0 0 4px 0;
+        .st-topbar-badge {
+            font-size: 1.05rem;
+            line-height: 1;
+            flex-shrink: 0;
         }
-        .app-hero-banner .app-hero-title {
-            color: #ffffff !important;
-            font-size: clamp(1.35rem, 2.2vw, 1.85rem);
-            font-weight: 700;
-            line-height: 1.3;
-            letter-spacing: -0.3px;
-            margin: 0;
-            padding: 0;
+        .st-topbar-title {
+            color: var(--sage-forest);
+            font-size: 0.97rem;
+            font-weight: 800;
+            letter-spacing: -0.02em;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .st-topbar-sub {
+            color: var(--sage-muted);
+            font-size: 0.76rem;
+            font-weight: 600;
+            background-color: #e4ece6;
+            border: 1px solid #cedbd1;
+            border-radius: 999px;
+            padding: 2px 9px;
+            flex-shrink: 0;
+        }
+        @media (max-width: 768px) {
+            .st-topbar-brand {
+                left: 0.9rem;
+                max-width: calc(100vw - 210px);
+            }
+            .st-topbar-sub {
+                display: none;
+            }
         }
         </style>
         """,
@@ -667,9 +704,10 @@ ensure_session_state()
 
 st.markdown(
     """
-    <div class="app-hero-banner">
-        <div class="app-hero-sub">동적 생리보정 시뮬레이션과 다중 CSV · 엑셀(.xlsx, .xls) 기반 수동 ML 학습 결과를 하나의 화면에서 연동합니다.</div>
-        <h1 class="app-hero-title">🍅 토마토 스마트팜 생리보정 수확량 시뮬레이터</h1>
+    <div class="st-topbar-brand" role="banner">
+        <span class="st-topbar-badge">🍅</span>
+        <span class="st-topbar-title">토마토 스마트팜 시뮬레이터</span>
+        <span class="st-topbar-sub">생리보정 · ML 연동</span>
     </div>
     """,
     unsafe_allow_html=True,

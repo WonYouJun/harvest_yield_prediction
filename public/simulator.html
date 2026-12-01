@@ -31,18 +31,18 @@
 *{box-sizing:border-box}
 body{margin:0;line-height:1.5}
 header{
-  background:var(--forest);
-  color:#fff;
-  padding:16px max(20px,calc((100vw - 1440px)/2));
+  background:linear-gradient(180deg,#f9fbf9 0%,#edf4ee 100%);
+  color:var(--forest);
+  padding:13px max(20px,calc((100vw - 1440px)/2));
   display:flex;
   justify-content:space-between;
   align-items:center;
-  gap:16px;
+  gap:14px;
   flex-wrap:wrap;
-  border-bottom:4px solid var(--emerald-soft);
+  border-bottom:2px solid #cfe0d4;
 }
-header h1{margin:2px 0 4px;font-size:21px;letter-spacing:-0.3px}
-header small{color:#c2d7cb;font-size:12px}
+header h1{margin:2px 0 0;font-size:19px;font-weight:800;letter-spacing:-0.3px;color:var(--forest)}
+header small{color:#556e62;font-size:11.5px;font-weight:600}
 .header-badges{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .pill{
   display:inline-flex;
@@ -660,8 +660,8 @@ footer{text-align:center;padding:24px 16px;color:#667c70;font-size:12px}
 <body>
 <header>
   <div>
-    <small>온실환경연구실 · LMH-Tomato-Planner v3.0 (4대 기후 시나리오 · 동적 T24 성숙일수 · Source-Sink · 실측 캘리브레이션)</small>
-    <h1>토마토 스마트팜 마스터플랜 및 동적 생리·실측 보정 시뮬레이터</h1>
+    <small>LMH-Tomato-Planner v3.0 · 온실환경연구실</small>
+    <h1>생리보정 수확량 시뮬레이터</h1>
   </div>
   <div class="header-badges">
     <span id="simBadge" class="pill ok">시뮬레이션 최신 반영</span>
