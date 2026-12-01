@@ -422,6 +422,14 @@ def apply_sage_theme_css() -> None:
             color: var(--sage-forest);
             letter-spacing: -0.015em;
         }
+        .stApp h4 {
+            font-size: 1.02rem;
+            font-weight: 700;
+            margin-top: 0.1rem;
+            margin-bottom: 0.6rem;
+            padding-bottom: 0.35rem;
+            border-bottom: 1px solid #e1e9e3;
+        }
         .stApp p, .stApp li, .stApp label,
         [data-testid="stMarkdownContainer"] {
             color: var(--sage-ink);
@@ -743,7 +751,7 @@ with tab_sim:
 
 
 # ------------------------------------------------------------------------------
-# TAB 2: 다중 CSV/엑셀 업로드 · 학습 설정/선택 입력 · ML 학습 실행 · 결과 확인/다운로드
+# TAB 2: 다중 CSV/엑셀 업로드 · 학습 설정/계획/실적 1·2·3단계 구조 · ML 학습 실행
 # ------------------------------------------------------------------------------
 with tab_train:
     with st.expander("ℹ️ Streamlit Cloud 이용 안내 (파일 유지 및 저장 방법)", expanded=False):
@@ -756,88 +764,11 @@ with tab_train:
             """
         )
 
-    col_up, col_ctrl = st.columns([3, 1])
-    with col_up:
-        new_uploads = st.file_uploader(
-            "실측 수확량·환경 데이터 파일 업로드 (CSV / Excel 여러 개 선택 가능)",
-            type=["csv", "xlsx", "xls"],
-            accept_multiple_files=True,
-            key=f"calib_uploader_{st.session_state['uploader_key']}",
-        )
-        if new_uploads:
-            added_cnt = 0
-            for uf in new_uploads:
-                safe_name = sanitize_filename(uf.name)
-                raw_bytes = uf.getvalue()
-                prev = st.session_state["managed_files"].get(safe_name)
-                if prev is None or prev["bytes"] != raw_bytes:
-                    meta = inspect_uploaded_table(safe_name, raw_bytes)
-                    st.session_state["managed_files"][safe_name] = {
-                        "name": safe_name,
-                        "bytes": raw_bytes,
-                        "size_kb": round(len(raw_bytes) / 1024.0, 1),
-                        "origin": "사용자 업로드",
-                        "added_at": datetime.now().strftime("%H:%M:%S"),
-                        "meta": meta,
-                    }
-                    added_cnt += 1
-            if added_cnt > 0:
-                st.success(f"{added_cnt}개 파일이 학습 목록에 반영되었습니다.")
+    st.subheader("⚙️ ML 학습 설정")
 
-    with col_ctrl:
-        st.write("")
-        st.write("")
-        if st.button("🧹 업로드 목록 전체 초기화", use_container_width=True):
-            st.session_state["managed_files"] = {}
-            st.session_state["uploader_key"] += 1
-            st.rerun()
-
-    managed: Dict[str, Dict[str, Any]] = st.session_state["managed_files"]
-    st.subheader(f"📁 현재 학습 대상 파일 목록 ({len(managed)}개)")
-
-    if not managed:
-        st.info("아직 등록된 실측 파일이 없습니다. 위 업로더에서 `.csv`, `.xlsx`, `.xls` 파일을 하나 이상 올려 주세요.")
-    else:
-        summary_rows = []
-        for fname, item in managed.items():
-            meta = item["meta"]
-            cols_preview = ", ".join(meta["columns"][:6])
-            if len(meta["columns"]) > 6:
-                cols_preview += f" 외 {len(meta['columns']) - 6}개"
-            summary_rows.append({
-                "파일명": fname,
-                "구분": item["origin"],
-                "형식": meta["file_type"],
-                "시트": meta["active_sheet"] or "-",
-                "행 수": meta["row_count"],
-                "컬럼 수": meta["col_count"],
-                "주요 컬럼": cols_preview or "-",
-                "크기(KB)": item["size_kb"],
-            })
-        st.dataframe(pd.DataFrame(summary_rows), use_container_width=True, hide_index=True)
-
-        with st.expander("🔍 업로드 파일별 상세 미리보기 및 개별 제외", expanded=False):
-            for fname in list(managed.keys()):
-                item = managed[fname]
-                meta = item["meta"]
-                c1, c2 = st.columns([5, 1])
-                with c1:
-                    sheet_note = f" · 시트: `{meta['active_sheet']}`" if meta["active_sheet"] else ""
-                    st.markdown(f"**{fname}** ({meta['file_type']}{sheet_note} · {meta['row_count']}행 × {meta['col_count']}열)")
-                with c2:
-                    if st.button("🗑️ 제외", key=f"del_{fname}", use_container_width=True):
-                        del st.session_state["managed_files"][fname]
-                        st.session_state["uploader_key"] += 1
-                        st.rerun()
-                if meta.get("error"):
-                    st.warning(meta["error"])
-                elif meta.get("preview_df") is not None:
-                    st.dataframe(meta["preview_df"], use_container_width=True, hide_index=True)
-                st.divider()
-
-    # 기존 사이드바의 ML 학습 설정 및 선택 입력을 2번 탭 내부로 통합 배치
+    # 1. 학습 설정
     with st.container(border=True):
-        st.subheader("⚙️ ML 학습 설정 및 선택 입력")
+        st.markdown("#### 1. 학습 설정")
         opt1, opt2, opt3 = st.columns(3)
         with opt1:
             min_weeks = st.number_input(
@@ -863,23 +794,106 @@ with tab_train:
                 step=1,
             )
 
-        aux1, aux2 = st.columns(2)
-        with aux1:
-            plan_upload = st.file_uploader(
-                "📎 선택 입력: 시뮬레이터 계획 JSON 또는 마스터플랜 CSV",
-                type=["json", "csv"],
-                accept_multiple_files=False,
-                key="tab2_plan_upload",
-                help="simulator.html에서 [계획 저장(JSON)] 또는 [마스터플랜 CSV 다운로드]로 저장한 파일이 있으면 함께 연결할 수 있습니다.",
+        weather_upload = st.file_uploader(
+            "기상 관측 CSV (기상청 ASOS / Open-Meteo)",
+            type=["csv"],
+            accept_multiple_files=False,
+            key="tab2_weather_upload",
+            help="외부 일사량/기온 보정이 필요할 때 선택적으로 업로드하세요.",
+        )
+
+    # 2. 계획 파일 업로드
+    with st.container(border=True):
+        st.markdown("#### 2. 계획 파일 업로드")
+        plan_upload = st.file_uploader(
+            "시뮬레이터 계획 (JSON 또는 마스터플랜 CSV)",
+            type=["json", "csv"],
+            accept_multiple_files=False,
+            key="tab2_plan_upload",
+            help="simulator.html에서 [계획 저장(JSON)] 또는 [마스터플랜 CSV 다운로드]로 저장한 파일이 있으면 함께 연결할 수 있습니다.",
+        )
+
+    # 3. 실적 파일 업로드
+    with st.container(border=True):
+        st.markdown("#### 3. 실적 파일 업로드")
+        col_up, col_ctrl = st.columns([3, 1])
+        with col_up:
+            new_uploads = st.file_uploader(
+                "실측 수확량·환경 데이터 파일 업로드 (CSV / Excel 여러 개 선택 가능)",
+                type=["csv", "xlsx", "xls"],
+                accept_multiple_files=True,
+                key=f"calib_uploader_{st.session_state['uploader_key']}",
             )
-        with aux2:
-            weather_upload = st.file_uploader(
-                "📎 선택 입력: 기상 관측 CSV (기상청 ASOS / Open-Meteo)",
-                type=["csv"],
-                accept_multiple_files=False,
-                key="tab2_weather_upload",
-                help="외부 일사량/기온 보정이 필요할 때 선택적으로 업로드하세요.",
-            )
+            if new_uploads:
+                added_cnt = 0
+                for uf in new_uploads:
+                    safe_name = sanitize_filename(uf.name)
+                    raw_bytes = uf.getvalue()
+                    prev = st.session_state["managed_files"].get(safe_name)
+                    if prev is None or prev["bytes"] != raw_bytes:
+                        meta = inspect_uploaded_table(safe_name, raw_bytes)
+                        st.session_state["managed_files"][safe_name] = {
+                            "name": safe_name,
+                            "bytes": raw_bytes,
+                            "size_kb": round(len(raw_bytes) / 1024.0, 1),
+                            "origin": "사용자 업로드",
+                            "added_at": datetime.now().strftime("%H:%M:%S"),
+                            "meta": meta,
+                        }
+                        added_cnt += 1
+                if added_cnt > 0:
+                    st.success(f"{added_cnt}개 파일이 학습 목록에 반영되었습니다.")
+
+        with col_ctrl:
+            st.write("")
+            st.write("")
+            if st.button("🧹 업로드 목록 전체 초기화", use_container_width=True):
+                st.session_state["managed_files"] = {}
+                st.session_state["uploader_key"] += 1
+                st.rerun()
+
+        managed: Dict[str, Dict[str, Any]] = st.session_state["managed_files"]
+        st.markdown(f"**📁 현재 학습 대상 파일 목록 ({len(managed)}개)**")
+
+        if not managed:
+            st.info("아직 등록된 실측 파일이 없습니다. 위 업로더에서 `.csv`, `.xlsx`, `.xls` 파일을 하나 이상 올려 주세요.")
+        else:
+            summary_rows = []
+            for fname, item in managed.items():
+                meta = item["meta"]
+                cols_preview = ", ".join(meta["columns"][:6])
+                if len(meta["columns"]) > 6:
+                    cols_preview += f" 외 {len(meta['columns']) - 6}개"
+                summary_rows.append({
+                    "파일명": fname,
+                    "구분": item["origin"],
+                    "형식": meta["file_type"],
+                    "시트": meta["active_sheet"] or "-",
+                    "행 수": meta["row_count"],
+                    "컬럼 수": meta["col_count"],
+                    "주요 컬럼": cols_preview or "-",
+                    "크기(KB)": item["size_kb"],
+                })
+            st.dataframe(pd.DataFrame(summary_rows), use_container_width=True, hide_index=True)
+
+            with st.expander("🔍 업로드 파일별 상세 미리보기 및 개별 제외", expanded=False):
+                for fname in list(managed.keys()):
+                    item = managed[fname]
+                    meta = item["meta"]
+                    c1, c2 = st.columns([5, 1])
+                    with c1:
+                        sheet_note = f" · 시트: `{meta['active_sheet']}`" if meta["active_sheet"] else ""
+                        st.markdown(f"**{fname}** ({meta['file_type']}{sheet_note} · {meta['row_count']}행 × {meta['col_count']}열)")
+                    with c2:
+                        if st.button("🗑️ 제외", key=f"del_{fname}", use_container_width=True):
+                            del st.session_state["managed_files"][fname]
+                            st.session_state["uploader_key"] += 1
+                            st.rerun()
+                    if meta.get("error"):
+                        st.warning(meta["error"])
+                    elif meta.get("preview_df") is not None:
+                        st.dataframe(meta["preview_df"], use_container_width=True, hide_index=True)
+                    st.divider()
 
     st.divider()
     run_col1, run_col2 = st.columns([2, 3])
