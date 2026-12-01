@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import csv
 import glob
+import hashlib
 import json
 import math
 import os
@@ -70,6 +71,9 @@ PYEONG_TO_M2 = 3.305785
 DEFAULT_BASE_EFF = 8.0
 PAR_FACTOR_DEFAULT = 2.08
 DEFAULT_CALIB_DIR = "data/calib_csv"
+DEFAULT_WEATHER_DIR = "data/weather"
+DEFAULT_PLAN_DIR = "data/plan"
+DEFAULT_TRAIN_STATE_FILE = "data/.ml_train_state.json"
 SUPPORTED_CALIB_EXTS = (".csv", ".xlsx", ".xls")
 
 # 공통 연결 키(시간·구역) 표준 정의
@@ -3041,8 +3045,26 @@ def export_ml_predictions_json(payload: Dict[str, Any], output_json: Optional[st
     return target_path
 
 
-def auto_discover_input() -> Tuple[Optional[str], Optional[Path]]:
-    search_dirs = [Path("."), Path("public")]
+def auto_discover_weather_csv(weather_dir: Optional[str] = DEFAULT_WEATHER_DIR) -> Optional[Path]:
+    """누적 기상 폴더(기본: data/weather/)에서 기상 관측 CSV 자동 탐색"""
+    if weather_dir:
+        wdir = Path(weather_dir)
+        if wdir.is_dir():
+            csvs = sorted(
+                [p for p in wdir.iterdir() if p.is_file() and not p.name.startswith("~$") and p.suffix.lower() == ".csv"],
+                key=lambda p: p.name.lower(),
+            )
+            if csvs:
+                return csvs[0]
+    return None
+
+
+def auto_discover_input(plan_dir: Optional[str] = DEFAULT_PLAN_DIR) -> Tuple[Optional[str], Optional[Path]]:
+    search_dirs: List[Path] = []
+    if plan_dir and Path(plan_dir).is_dir():
+        search_dirs.append(Path(plan_dir))
+    search_dirs.extend([Path("."), Path("public")])
+
     for base in search_dirs:
         if not base.is_dir():
             continue
@@ -3054,11 +3076,27 @@ def auto_discover_input() -> Tuple[Optional[str], Optional[Path]]:
             p = base / cand
             if p.exists():
                 return "plan", p
+        if plan_dir and base == Path(plan_dir):
+            jsons = sorted(
+                [p for p in base.iterdir() if p.is_file() and not p.name.startswith("~$") and p.suffix.lower() == ".json"],
+                key=lambda p: p.name.lower(),
+            )
+            if jsons:
+                return "plan", jsons[0]
 
     for base in search_dirs:
+        if not base.is_dir():
+            continue
         mp_csvs = sorted(glob.glob(str(base / "토마토_마스터플랜_v3_*.csv")))
         if mp_csvs:
             return "masterplan_csv", Path(mp_csvs[0])
+        if plan_dir and base == Path(plan_dir):
+            csvs = sorted(
+                [p for p in base.iterdir() if p.is_file() and not p.name.startswith("~$") and p.suffix.lower() == ".csv"],
+                key=lambda p: p.name.lower(),
+            )
+            if csvs:
+                return "masterplan_csv", csvs[0]
 
     if Path("smartfarm_yield_swing.db").exists() or Path("raw_yield_source.csv").exists():
         return "legacy", None
@@ -3069,6 +3107,444 @@ def auto_discover_input() -> Tuple[Optional[str], Optional[Path]]:
             return "calib_csv", p
 
     return None, None
+
+
+# ==============================================================================
+# 7.5 누적 데이터 스냅샷 · 지문(Fingerprint) · 체크포인트 · 조건부 자동학습
+# ==============================================================================
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def inspect_data_snapshot(
+    calib_dir: Optional[str] = DEFAULT_CALIB_DIR,
+    no_calib_dir: bool = False,
+    calib_dir_recursive: bool = False,
+    calib_csv_path: Optional[str] = None,
+    weather_csv_path: Optional[str] = None,
+    plan_path: Optional[str] = None,
+    masterplan_csv_path: Optional[str] = None,
+    weather_dir: Optional[str] = DEFAULT_WEATHER_DIR,
+    plan_dir: Optional[str] = DEFAULT_PLAN_DIR,
+    db_path: str = "smartfarm_yield_swing.db",
+    csv_path: str = "raw_yield_source.csv",
+    min_weeks: int = 4,
+    zone_id: Optional[str] = None,
+    base_week: Optional[int] = None,
+    dir_scan: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    실측 폴더/파일, 기상 CSV, 계획 파일 및 학습 설정 기준으로
+    현재 누적 데이터 상태와 내용 기반 지문(SHA-256)을 계산한다.
+    """
+    calib_files_meta: List[Dict[str, Any]] = []
+    scan_res = dir_scan
+
+    if not no_calib_dir and calib_dir:
+        cdir = Path(calib_dir)
+        if scan_res is None:
+            scan_res = load_calib_dir_records(cdir, recursive=calib_dir_recursive, default_zone=zone_id or "Zone_A")
+        if cdir.is_dir():
+            pattern_iter = cdir.rglob("*") if calib_dir_recursive else cdir.iterdir()
+            data_files = sorted(
+                [
+                    p for p in pattern_iter
+                    if p.is_file() and not p.name.startswith("~$") and p.suffix.lower() in SUPPORTED_CALIB_EXTS
+                ],
+                key=lambda p: p.relative_to(cdir).as_posix().lower(),
+            )
+            for p in data_files:
+                st = p.stat()
+                calib_files_meta.append({
+                    "name": p.relative_to(cdir).as_posix(),
+                    "size": int(st.st_size),
+                    "mtime": datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
+                    "sha256": _sha256_file(p),
+                })
+
+    if scan_res is None:
+        scan_res = {
+            "exists": False,
+            "calib_dir": calib_dir or "",
+            "files_found": [],
+            "files_used": [],
+            "csv_count": 0,
+            "excel_count": 0,
+            "records": [],
+            "raw_rows": 0,
+            "merged_rows": 0,
+            "duplicates_merged": 0,
+            "valid_obs_count": 0,
+            "zones": [],
+        }
+
+    valid_obs_rows = int(scan_res.get("valid_obs_count") or 0)
+    merged_rows = int(scan_res.get("merged_rows") or 0)
+    raw_rows = int(scan_res.get("raw_rows") or 0)
+    files_used = list(scan_res.get("files_used") or [])
+    zones = list(scan_res.get("zones") or [])
+
+    if calib_csv_path and Path(calib_csv_path).is_file():
+        cp = Path(calib_csv_path)
+        st = cp.stat()
+        calib_files_meta.append({
+            "name": f"explicit:{cp.name}",
+            "size": int(st.st_size),
+            "mtime": datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
+            "sha256": _sha256_file(cp),
+        })
+        if cp.name not in files_used:
+            files_used.append(cp.name)
+        try:
+            c_recs, c_st = parse_flexible_calib_file(cp, source_label=cp.name, default_zone=zone_id or "Zone_A")
+            combined = list(scan_res.get("records") or []) + c_recs
+            merged_c, _ = merge_and_deduplicate_calib_records(combined)
+            raw_rows += int(c_st.get("raw_rows") or 0)
+            merged_rows = len(merged_c)
+            valid_obs_rows = sum(1 for r in merged_c if r.get("y_actual") is not None)
+            zones = sorted({str(r["zone_id"]) for r in merged_c if r.get("zone_id")})
+        except Exception:
+            pass
+
+    resolved_weather: Optional[Path] = Path(weather_csv_path) if (weather_csv_path and Path(weather_csv_path).is_file()) else None
+    if resolved_weather is None:
+        resolved_weather = auto_discover_weather_csv(weather_dir)
+
+    weather_hash = _sha256_file(resolved_weather) if (resolved_weather and resolved_weather.is_file()) else None
+    weather_name = resolved_weather.name if (resolved_weather and resolved_weather.is_file()) else None
+
+    resolved_plan: Optional[Path] = None
+    if plan_path and Path(plan_path).is_file():
+        resolved_plan = Path(plan_path)
+    elif masterplan_csv_path and Path(masterplan_csv_path).is_file():
+        resolved_plan = Path(masterplan_csv_path)
+    else:
+        _, found_plan = auto_discover_input(plan_dir=plan_dir)
+        if found_plan and found_plan.is_file():
+            resolved_plan = found_plan
+
+    plan_hash = _sha256_file(resolved_plan) if (resolved_plan and resolved_plan.is_file()) else None
+    plan_name = resolved_plan.name if (resolved_plan and resolved_plan.is_file()) else None
+
+    legacy_hash = None
+    if not calib_files_meta:
+        if Path(db_path).is_file():
+            legacy_hash = f"db:{_sha256_file(Path(db_path))}"
+        elif Path(csv_path).is_file():
+            legacy_hash = f"csv:{_sha256_file(Path(csv_path))}"
+
+    data_fp_payload = {
+        "calib_files": [{"name": x["name"], "size": x["size"], "sha256": x["sha256"]} for x in calib_files_meta],
+        "weather_hash": weather_hash,
+        "plan_hash": plan_hash,
+        "legacy_hash": legacy_hash,
+    }
+    data_fingerprint = hashlib.sha256(
+        json.dumps(data_fp_payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+
+    full_fp_payload = {
+        **data_fp_payload,
+        "min_weeks": int(min_weeks),
+        "zone_id": str(zone_id or "").strip(),
+        "base_week": int(base_week) if base_week else 0,
+    }
+    fingerprint = hashlib.sha256(
+        json.dumps(full_fp_payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+
+    return {
+        "calib_dir": str(calib_dir or ""),
+        "files": calib_files_meta,
+        "files_used": files_used,
+        "file_count": len(calib_files_meta),
+        "raw_rows": raw_rows,
+        "merged_rows": merged_rows,
+        "duplicates_merged": int(scan_res.get("duplicates_merged") or 0),
+        "valid_obs_rows": valid_obs_rows,
+        "zones": zones,
+        "weather_file": weather_name,
+        "weather_hash": weather_hash,
+        "plan_file": plan_name,
+        "plan_hash": plan_hash,
+        "data_fingerprint": data_fingerprint,
+        "fingerprint": fingerprint,
+        "min_weeks": int(min_weeks),
+        "zone_id": str(zone_id or "").strip() or None,
+        "base_week": int(base_week) if base_week else None,
+    }
+
+
+def load_train_state(
+    state_path: Path,
+    fallback_state_path: Optional[Path] = None,
+) -> Tuple[Dict[str, Any], str]:
+    """저장된 학습 체크포인트(.ml_train_state.json)를 기본 경로 -> 폴백 경로 순으로 로드"""
+    candidates: List[Tuple[Path, str]] = [(state_path, "primary")]
+    if fallback_state_path is not None and fallback_state_path != state_path:
+        candidates.append((fallback_state_path, "fallback"))
+
+    for path, label in candidates:
+        if path.exists() and path.is_file():
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    raw.setdefault("schema_version", 1)
+                    raw.setdefault("history", [])
+                    return raw, label
+            except Exception:
+                continue
+
+    return {"schema_version": 1, "history": []}, "empty"
+
+
+def reconstruct_state_from_payload(
+    payload: Optional[Dict[str, Any]],
+    snapshot: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    """
+    Streamlit Cloud 재시작/절전 해제로 체크포인트 파일이 사라졌을 때,
+    기존 ml_pred.json 메타와 현재 데이터 스냅샷을 대조하여 체크포인트를 복원한다.
+    """
+    if not isinstance(payload, dict) or not payload.get("predictions"):
+        return None
+
+    snap_meta = payload.get("data_snapshot")
+    gen_at = str(payload.get("generated_at") or "-")
+    mae_v = payload.get("mae")
+    rmse_v = payload.get("rmse")
+    train_samples = int(payload.get("train_samples") or payload.get("matched_obs_weeks") or 0)
+
+    if isinstance(snap_meta, dict) and snap_meta.get("fingerprint"):
+        return {
+            "schema_version": 1,
+            "last_trained_at": gen_at,
+            "last_mode": "복구(ml_pred.json)",
+            "last_trigger_reason": "저장된 ml_pred.json 스냅샷에서 체크포인트 복원",
+            "last_fingerprint": str(snap_meta.get("fingerprint") or ""),
+            "last_data_fingerprint": str(snap_meta.get("data_fingerprint") or ""),
+            "last_valid_obs_rows": int(snap_meta.get("valid_obs_rows") or train_samples),
+            "last_merged_rows": int(snap_meta.get("merged_rows") or train_samples),
+            "last_train_samples": train_samples,
+            "last_file_count": int(snap_meta.get("file_count") or len(payload.get("calib_files_used") or [])),
+            "last_files": list(snap_meta.get("files_used") or payload.get("calib_files_used") or []),
+            "last_weather_hash": snap_meta.get("weather_hash"),
+            "last_plan_hash": snap_meta.get("plan_hash"),
+            "last_mae": mae_v,
+            "last_rmse": rmse_v,
+            "recovered_from": "ml_pred.json",
+            "history": [],
+        }
+
+    # 레거시 ml_pred.json(data_snapshot 필드 없음) 호환 복원
+    payload_files = sorted(str(f) for f in (payload.get("calib_files_used") or []))
+    snap_files = sorted(str(f) for f in (snapshot.get("files_used") or []))
+    obs_ref = int(payload.get("matched_obs_weeks") or train_samples)
+    cur_obs = int(snapshot.get("valid_obs_rows") or 0)
+    same_legacy_set = bool(payload_files) and (payload_files == snap_files) and (cur_obs <= obs_ref)
+
+    return {
+        "schema_version": 1,
+        "last_trained_at": gen_at,
+        "last_mode": "복구(기존 ml_pred.json)",
+        "last_trigger_reason": "기존 ml_pred.json 메타 정보로 체크포인트 재계산",
+        "last_fingerprint": str(snapshot.get("fingerprint") or "") if same_legacy_set else "",
+        "last_data_fingerprint": str(snapshot.get("data_fingerprint") or "") if same_legacy_set else "",
+        "last_valid_obs_rows": cur_obs if same_legacy_set else obs_ref,
+        "last_merged_rows": int(snapshot.get("merged_rows") or obs_ref),
+        "last_train_samples": train_samples,
+        "last_file_count": len(payload_files),
+        "last_files": payload_files,
+        "last_mae": mae_v,
+        "last_rmse": rmse_v,
+        "recovered_from": "legacy_ml_pred.json",
+        "history": [],
+    }
+
+
+def evaluate_auto_train_trigger(
+    snapshot: Dict[str, Any],
+    state: Optional[Dict[str, Any]],
+    min_weeks: int = 4,
+    min_new_obs: int = 1,
+    auto_enabled: bool = True,
+) -> Dict[str, Any]:
+    """누적 실측 샘플 수 변화와 지문 비교를 통해 조건부 자동학습 트리거 여부를 판정한다."""
+    cur_obs = int(snapshot.get("valid_obs_rows") or 0)
+    cur_fp = str(snapshot.get("fingerprint") or "")
+    min_w = max(1, int(min_weeks))
+    min_new = max(1, int(min_new_obs))
+
+    st = state if isinstance(state, dict) else {}
+    has_prior = bool(st.get("last_fingerprint") or st.get("last_trained_at"))
+    last_obs = int(st.get("last_valid_obs_rows") or 0) if has_prior else 0
+    last_fp = str(st.get("last_fingerprint") or "")
+    delta_obs = cur_obs - last_obs
+
+    base_res = {
+        "auto_enabled": bool(auto_enabled),
+        "should_train": False,
+        "status_code": "idle",
+        "reason": "",
+        "current_valid_obs": cur_obs,
+        "last_valid_obs": last_obs,
+        "delta_obs": delta_obs,
+        "min_weeks": min_w,
+        "min_new_obs": min_new,
+        "file_count": int(snapshot.get("file_count") or 0),
+        "fingerprint": cur_fp,
+        "has_prior_state": has_prior,
+    }
+
+    if not auto_enabled:
+        return {
+            **base_res,
+            "status_code": "disabled",
+            "reason": "자동학습 비활성 상태 (수동 실행 버튼만 사용)",
+        }
+
+    if cur_obs <= 0:
+        return {
+            **base_res,
+            "status_code": "no_data",
+            "reason": "유효 실측 수확량(y_actual) 데이터 없음 — 대기",
+        }
+
+    if cur_obs < min_w:
+        return {
+            **base_res,
+            "status_code": "insufficient_min_weeks",
+            "reason": f"최소 학습 샘플 수 미달 ({cur_obs}/{min_w}건) — 추가 누적 대기",
+        }
+
+    if has_prior and last_fp and cur_fp == last_fp:
+        return {
+            **base_res,
+            "status_code": "no_change",
+            "reason": f"데이터·설정 변동 없음 — 중복 학습 방지 ({cur_obs}건 유지)",
+        }
+
+    if delta_obs >= min_new:
+        reason = (
+            f"신규 실측 +{delta_obs}건 누적 감지 (기준: {min_new}건 이상 · 총 {cur_obs}건)"
+            if has_prior
+            else f"초기 누적 데이터 학습 조건 충족 (+{delta_obs}건 · 최소 {min_w}건 이상)"
+        )
+        return {
+            **base_res,
+            "should_train": True,
+            "status_code": "triggered",
+            "reason": reason,
+        }
+
+    if delta_obs < 0:
+        return {
+            **base_res,
+            "status_code": "obs_decreased",
+            "reason": f"실측 샘플 감소 ({delta_obs}건, {last_obs}→{cur_obs}건) — 자동 재학습 보류 (수동 실행 권장)",
+        }
+
+    return {
+        **base_res,
+        "status_code": "below_new_obs_threshold",
+        "reason": f"신규 실측 증가분 기준 미달 (+{delta_obs}건 / 기준 {min_new}건 이상 · 수동 재학습 가능)",
+    }
+
+
+def save_train_state(
+    state: Dict[str, Any],
+    state_path: Path,
+    fallback_state_path: Optional[Path] = None,
+) -> Tuple[bool, str]:
+    """체크포인트(.ml_train_state.json)를 기본 경로 및 폴백 경로에 안전하게 저장"""
+    text = json.dumps(state, ensure_ascii=False, indent=2)
+    saved_primary = False
+    saved_loc = ""
+
+    try:
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        state_path.write_text(text, encoding="utf-8")
+        saved_primary = True
+        saved_loc = str(state_path)
+    except Exception:
+        saved_primary = False
+
+    if fallback_state_path is not None and fallback_state_path != state_path:
+        try:
+            fallback_state_path.parent.mkdir(parents=True, exist_ok=True)
+            fallback_state_path.write_text(text, encoding="utf-8")
+            if not saved_loc:
+                saved_loc = str(fallback_state_path)
+        except Exception:
+            pass
+
+    return saved_primary, saved_loc
+
+
+def record_train_run_in_state(
+    state: Optional[Dict[str, Any]],
+    snapshot: Dict[str, Any],
+    payload: Optional[Dict[str, Any]],
+    mode_label: str,
+    trigger_reason: str,
+    delta_obs: int,
+    status: str = "성공",
+    error_msg: str = "",
+    max_history: int = 30,
+) -> Dict[str, Any]:
+    """학습 실행 결과(성공/실패)와 체크포인트 지문을 상태 객체에 기록"""
+    cur_state = dict(state) if isinstance(state, dict) else {"schema_version": 1, "history": []}
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    history = list(cur_state.get("history") or [])
+
+    train_samples = 0
+    mae_v = None
+    rmse_v = None
+    if isinstance(payload, dict):
+        train_samples = int(payload.get("train_samples") or payload.get("matched_obs_weeks") or 0)
+        mae_v = payload.get("mae")
+        rmse_v = payload.get("rmse")
+
+    entry = {
+        "timestamp": now_str,
+        "mode": mode_label,
+        "status": status,
+        "trigger_reason": trigger_reason,
+        "file_count": int(snapshot.get("file_count") or 0),
+        "valid_obs_rows": int(snapshot.get("valid_obs_rows") or 0),
+        "train_samples": train_samples,
+        "delta_obs": int(delta_obs),
+        "mae": round(float(mae_v), 4) if isinstance(mae_v, (int, float)) else None,
+        "rmse": round(float(rmse_v), 4) if isinstance(rmse_v, (int, float)) else None,
+        "error": error_msg[:240] if error_msg else "",
+    }
+    history.insert(0, entry)
+    cur_state["schema_version"] = 1
+    cur_state["history"] = history[:max_history]
+
+    if status == "성공":
+        cur_state.update({
+            "last_trained_at": now_str,
+            "last_mode": mode_label,
+            "last_trigger_reason": trigger_reason,
+            "last_fingerprint": str(snapshot.get("fingerprint") or ""),
+            "last_data_fingerprint": str(snapshot.get("data_fingerprint") or ""),
+            "last_valid_obs_rows": int(snapshot.get("valid_obs_rows") or 0),
+            "last_merged_rows": int(snapshot.get("merged_rows") or 0),
+            "last_train_samples": train_samples,
+            "last_file_count": int(snapshot.get("file_count") or 0),
+            "last_files": list(snapshot.get("files_used") or []),
+            "last_weather_hash": snapshot.get("weather_hash"),
+            "last_plan_hash": snapshot.get("plan_hash"),
+            "last_mae": mae_v,
+            "last_rmse": rmse_v,
+            "recovered_from": None,
+        })
+    return cur_state
 
 
 def _select_target_zone_from_records(records: List[Dict[str, Any]], requested_zone: Optional[str]) -> str:
@@ -3102,6 +3578,8 @@ def run_pipeline(
     calib_dir_recursive: bool = False,
     weather_csv_path: Optional[str] = None,
     weather_db_path: Optional[str] = None,
+    weather_dir: Optional[str] = DEFAULT_WEATHER_DIR,
+    plan_dir: Optional[str] = DEFAULT_PLAN_DIR,
     station: Optional[str] = None,
     db_path: str = "smartfarm_yield_swing.db",
     csv_path: str = "raw_yield_source.csv",
@@ -3111,6 +3589,9 @@ def run_pipeline(
     output_json: Optional[str] = None,
     season_start_date: str = "2027-01-01",
     harvest_end_date: str = "2027-12-31",
+    auto_train: bool = False,
+    min_new_obs: int = 1,
+    state_file: Optional[str] = None,
 ) -> Dict[str, Any]:
     plan_data: Optional[Dict[str, Any]] = None
     extra_train_rows: List[Dict[str, Any]] = []
@@ -3146,12 +3627,12 @@ def run_pipeline(
         elif dir_scan["exists"] and not dir_scan["files_found"]:
             print(f"[안내] 지정된 실측 폴더 '{dir_scan['calib_dir']}'가 비어 있어 기존 입력/폴백 경로를 확인합니다.")
 
-    # 2) 명시 입력이 없고 다중 폴더에도 데이터가 없으면 기존 자동 탐색 수행
+    # 2) 명시 입력이 없고 다중 폴더에도 데이터가 없으면 기존/누적 폴더 자동 탐색 수행
     has_dir_records = bool(dir_scan["records"])
     if not any([plan_path, masterplan_csv_path, calib_csv_path]) and not has_dir_records and not (
         Path(db_path).exists() or Path(csv_path).exists()
     ):
-        kind, found = auto_discover_input()
+        kind, found = auto_discover_input(plan_dir=plan_dir)
         if kind == "plan" and found:
             plan_path = str(found)
         elif kind == "masterplan_csv" and found:
@@ -3161,11 +3642,65 @@ def run_pipeline(
 
     # plan / masterplan 이 있는 경우 자동 탐색 보조 로드 (폴더 파일과 병합)
     if not any([plan_path, masterplan_csv_path]) and has_dir_records:
-        kind, found = auto_discover_input()
+        kind, found = auto_discover_input(plan_dir=plan_dir)
         if kind == "plan" and found:
             plan_path = str(found)
         elif kind == "masterplan_csv" and found:
             masterplan_csv_path = str(found)
+
+    if not weather_csv_path:
+        discovered_weather = auto_discover_weather_csv(weather_dir)
+        if discovered_weather is not None:
+            weather_csv_path = str(discovered_weather)
+
+    # 스냅샷 계산 및 --auto 조건부 자동학습 트리거 평가
+    snapshot = inspect_data_snapshot(
+        calib_dir=calib_dir,
+        no_calib_dir=no_calib_dir,
+        calib_dir_recursive=calib_dir_recursive,
+        calib_csv_path=calib_csv_path,
+        weather_csv_path=weather_csv_path,
+        plan_path=plan_path,
+        masterplan_csv_path=masterplan_csv_path,
+        weather_dir=weather_dir,
+        plan_dir=plan_dir,
+        db_path=db_path,
+        csv_path=csv_path,
+        min_weeks=min_weeks,
+        zone_id=zone_id,
+        base_week=base_week,
+        dir_scan=dir_scan,
+    )
+    resolved_state_path = Path(state_file or DEFAULT_TRAIN_STATE_FILE)
+    resolved_out_path = Path(output_json or resolve_default_output_path())
+    prior_state: Optional[Dict[str, Any]] = None
+    auto_eval: Optional[Dict[str, Any]] = None
+
+    if auto_train or state_file:
+        prior_state, state_src = load_train_state(resolved_state_path)
+        if state_src == "empty" and resolved_out_path.exists():
+            try:
+                existing_payload = json.loads(resolved_out_path.read_text(encoding="utf-8"))
+                recovered = reconstruct_state_from_payload(existing_payload, snapshot)
+                if recovered is not None:
+                    prior_state = recovered
+            except Exception:
+                pass
+        auto_eval = evaluate_auto_train_trigger(
+            snapshot=snapshot,
+            state=prior_state,
+            min_weeks=min_weeks,
+            min_new_obs=min_new_obs,
+            auto_enabled=True,
+        )
+        if auto_train and not auto_eval["should_train"]:
+            print(f"[자동학습 대기] {auto_eval['reason']}")
+            return {
+                "skipped": True,
+                "auto_eval": auto_eval,
+                "data_snapshot": snapshot,
+                "output_json": str(resolved_out_path),
+            }
 
     if plan_path:
         plan_data = load_html_plan_json(
@@ -3450,6 +3985,7 @@ def run_pipeline(
     payload = {
         "zone": resolved_zone,
         "model": metrics["model_name"],
+        "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "base_week": metrics["base_week"],
         "matched_obs_weeks": metrics["matched_obs_weeks"],
         "train_samples": metrics["train_samples"],
@@ -3460,10 +3996,33 @@ def run_pipeline(
         "source": source_kind,
         "features": FEATURES,
         "matching_summary": matching_summary,
+        "data_snapshot": {
+            "fingerprint": snapshot["fingerprint"],
+            "data_fingerprint": snapshot["data_fingerprint"],
+            "file_count": snapshot["file_count"],
+            "files_used": snapshot["files_used"],
+            "merged_rows": snapshot["merged_rows"],
+            "valid_obs_rows": snapshot["valid_obs_rows"],
+            "weather_file": snapshot["weather_file"],
+            "weather_hash": snapshot["weather_hash"],
+            "plan_file": snapshot["plan_file"],
+            "plan_hash": snapshot["plan_hash"],
+        },
         "predictions": predictions,
     }
 
     export_ml_predictions_json(payload, output_json=output_json)
+    if auto_train or state_file:
+        next_state = record_train_run_in_state(
+            state=prior_state,
+            snapshot=snapshot,
+            payload=payload,
+            mode_label="자동학습" if auto_train else "수동 CLI 학습",
+            trigger_reason=(auto_eval["reason"] if auto_eval else "CLI 수동 학습 실행"),
+            delta_obs=(auto_eval["delta_obs"] if auto_eval else snapshot["valid_obs_rows"]),
+            status="성공",
+        )
+        save_train_state(next_state, resolved_state_path)
     return payload
 
 
@@ -3511,12 +4070,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--weather-csv", help="기상청 ASOS 일자료 또는 Open-Meteo 기상 관측 CSV 경로")
     parser.add_argument("--weather-db", help="localStorage(LMH_TOMATO_PLANNER_V3_WEATHER_DB) JSON 파일 경로")
+    parser.add_argument("--weather-dir", default=DEFAULT_WEATHER_DIR, help=f"누적 기상 관측 CSV 폴더 경로 (기본: {DEFAULT_WEATHER_DIR})")
+    parser.add_argument("--plan-dir", default=DEFAULT_PLAN_DIR, help=f"누적 기준 계획(JSON/CSV) 폴더 경로 (기본: {DEFAULT_PLAN_DIR})")
     parser.add_argument("--station", help="다중 지점 ASOS CSV에서 사용할 지점명 (예: 논산, 대전, 수원)")
     parser.add_argument("--db", default="smartfarm_yield_swing.db", help="레거시 SQLite DB 경로")
     parser.add_argument("--csv", default="raw_yield_source.csv", help="레거시 원천 CSV 경로")
     parser.add_argument("--zone", default=None, help="출력 JSON에 기록할 구역/품종 라벨")
     parser.add_argument("--base-week", type=int, default=None, help="학습 기준 마지막 주차 (미지정 시 실측 마지막 주차 자동 사용)")
     parser.add_argument("--min-weeks", type=int, default=4, help="학습에 필요한 최소 실측 샘플 수 (기본: 4)")
+    parser.add_argument("--auto", action="store_true", help="누적 데이터 증가·조건 충족 시에만 자동 재학습 실행 (중복 학습 방지)")
+    parser.add_argument("--min-new-obs", type=int, default=1, help="--auto 실행에 필요한 최소 신규 실측 증가 건수 (기본: 1)")
+    parser.add_argument("--state-file", default=None, help=f"학습 체크포인트 JSON 저장 경로 (기본: {DEFAULT_TRAIN_STATE_FILE})")
     parser.add_argument("--start", default="2027-01-01", help="작기 시작일 YYYY-MM-DD (단독 CSV 실행 시)")
     parser.add_argument("--harvest-end", default="2027-12-31", help="수확 종료일 YYYY-MM-DD (단독 CSV 실행 시)")
     parser.add_argument(
@@ -3541,6 +4105,8 @@ def main() -> None:
         calib_dir_recursive=args.recursive,
         weather_csv_path=args.weather_csv,
         weather_db_path=args.weather_db,
+        weather_dir=args.weather_dir,
+        plan_dir=args.plan_dir,
         station=args.station,
         db_path=args.db,
         csv_path=args.csv,
@@ -3550,7 +4116,15 @@ def main() -> None:
         output_json=args.output,
         season_start_date=args.start,
         harvest_end_date=args.harvest_end,
+        auto_train=args.auto,
+        min_new_obs=args.min_new_obs,
+        state_file=args.state_file,
     )
+
+    if result.get("skipped"):
+        ev = result.get("auto_eval") or {}
+        print(f"[건너뜀] 자동학습 조건 미충족: {ev.get('reason', '-')}")
+        return
 
     out_saved = args.output or resolve_default_output_path()
     mae_str = f"{result['mae']:.4f}" if result["mae"] is not None else "-"

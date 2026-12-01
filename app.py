@@ -26,10 +26,16 @@ import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
 
+import train_export_ml as ml_engine
+
 ROOT_DIR = Path(__file__).resolve().parent
 TRAIN_SCRIPT = ROOT_DIR / "train_export_ml.py"
 SIMULATOR_HTML = ROOT_DIR / "public" / "simulator.html"
-REPO_CALIB_DIR = ROOT_DIR / "data" / "calib_csv"
+REPO_DATA_DIR = ROOT_DIR / "data"
+REPO_CALIB_DIR = REPO_DATA_DIR / "calib_csv"
+REPO_WEATHER_DIR = REPO_DATA_DIR / "weather"
+REPO_PLAN_DIR = REPO_DATA_DIR / "plan"
+REPO_STATE_FILE = REPO_DATA_DIR / ".ml_train_state.json"
 PUBLIC_ML_PRED = ROOT_DIR / "public" / "ml_pred.json"
 SUPPORTED_EXTS = (".csv", ".xlsx", ".xls")
 
@@ -197,6 +203,16 @@ def ensure_session_state() -> None:
         st.session_state["managed_files"] = {}
     if "session_work_dir" not in st.session_state:
         st.session_state["session_work_dir"] = tempfile.mkdtemp(prefix="tomato_ml_")
+    if "cfg_min_weeks" not in st.session_state:
+        st.session_state["cfg_min_weeks"] = 4
+    if "cfg_zone_opt" not in st.session_state:
+        st.session_state["cfg_zone_opt"] = ""
+    if "cfg_base_week_opt" not in st.session_state:
+        st.session_state["cfg_base_week_opt"] = 0
+    if "auto_train_enabled" not in st.session_state:
+        st.session_state["auto_train_enabled"] = True
+    if "auto_min_new_obs" not in st.session_state:
+        st.session_state["auto_min_new_obs"] = 1
     if "seeded_repo_files" not in st.session_state:
         st.session_state["seeded_repo_files"] = True
         if REPO_CALIB_DIR.is_dir():
@@ -208,7 +224,7 @@ def ensure_session_state() -> None:
                         "name": p.name,
                         "bytes": raw,
                         "size_kb": round(len(raw) / 1024.0, 1),
-                        "origin": "저장소 기본 파일",
+                        "origin": "저장소 누적 파일",
                         "added_at": datetime.now().strftime("%H:%M:%S"),
                         "meta": meta,
                     }
@@ -235,6 +251,28 @@ def ensure_session_state() -> None:
         st.session_state["last_run_cmd"] = ""
     if "just_trained_ok" not in st.session_state:
         st.session_state["just_trained_ok"] = False
+    if "just_auto_trained_msg" not in st.session_state:
+        st.session_state["just_auto_trained_msg"] = ""
+    if "attempted_auto_fp" not in st.session_state:
+        st.session_state["attempted_auto_fp"] = ""
+    if "prev_weather_sig" not in st.session_state:
+        st.session_state["prev_weather_sig"] = ""
+    if "prev_plan_sig" not in st.session_state:
+        st.session_state["prev_plan_sig"] = ""
+    if "train_state" not in st.session_state:
+        st.session_state["train_state"] = {"schema_version": 1, "history": []}
+    if "state_source" not in st.session_state:
+        st.session_state["state_source"] = "empty"
+    if "state_saved_primary" not in st.session_state:
+        st.session_state["state_saved_primary"] = False
+    if "last_snapshot" not in st.session_state:
+        st.session_state["last_snapshot"] = {}
+    if "last_auto_eval" not in st.session_state:
+        st.session_state["last_auto_eval"] = {}
+
+
+def get_session_state_file() -> Path:
+    return Path(st.session_state["session_work_dir"]) / ".ml_train_state.json"
 
 
 def sync_managed_files_to_workdir() -> Path:
@@ -250,6 +288,47 @@ def sync_managed_files_to_workdir() -> Path:
     return work_calib_dir
 
 
+def resolve_aux_paths(
+    plan_file: Optional[Any],
+    weather_file: Optional[Any],
+) -> Tuple[Optional[Path], Optional[Path], Optional[Path]]:
+    """업로드된 계획/기상 파일 또는 저장소 누적 폴더(data/plan, data/weather)의 파일 경로를 결정"""
+    aux_dir = Path(st.session_state["session_work_dir"]) / "aux_inputs"
+    if aux_dir.exists():
+        shutil.rmtree(aux_dir, ignore_errors=True)
+    aux_dir.mkdir(parents=True, exist_ok=True)
+
+    plan_json_path: Optional[Path] = None
+    masterplan_csv_path: Optional[Path] = None
+    weather_csv_path: Optional[Path] = None
+
+    if plan_file is not None:
+        plan_name = sanitize_filename(plan_file.name)
+        p_path = aux_dir / plan_name
+        p_path.write_bytes(plan_file.getvalue())
+        if plan_name.lower().endswith(".csv"):
+            masterplan_csv_path = p_path
+        else:
+            plan_json_path = p_path
+    else:
+        kind, found_plan = ml_engine.auto_discover_input(plan_dir=str(REPO_PLAN_DIR))
+        if kind == "plan" and found_plan is not None:
+            plan_json_path = found_plan
+        elif kind == "masterplan_csv" and found_plan is not None:
+            masterplan_csv_path = found_plan
+
+    if weather_file is not None:
+        w_path = aux_dir / sanitize_filename(weather_file.name)
+        w_path.write_bytes(weather_file.getvalue())
+        weather_csv_path = w_path
+    else:
+        found_weather = ml_engine.auto_discover_weather_csv(str(REPO_WEATHER_DIR))
+        if found_weather is not None:
+            weather_csv_path = found_weather
+
+    return plan_json_path, masterplan_csv_path, weather_csv_path
+
+
 def run_training_subprocess(
     calib_dir: Path,
     out_json_path: Path,
@@ -260,8 +339,7 @@ def run_training_subprocess(
     weather_file: Optional[Any],
 ) -> Tuple[bool, str, str, Optional[Dict[str, Any]]]:
     """train_export_ml.py를 서브프로세스로 실행하고 로그 및 결과 JSON을 반환"""
-    aux_dir = Path(st.session_state["session_work_dir"]) / "aux_inputs"
-    aux_dir.mkdir(parents=True, exist_ok=True)
+    plan_json_path, masterplan_csv_path, weather_csv_path = resolve_aux_paths(plan_file, weather_file)
 
     cmd: List[str] = [
         sys.executable,
@@ -273,24 +351,22 @@ def run_training_subprocess(
         "--output",
         str(out_json_path),
     ]
+    if REPO_WEATHER_DIR.is_dir():
+        cmd.extend(["--weather-dir", str(REPO_WEATHER_DIR)])
+    if REPO_PLAN_DIR.is_dir():
+        cmd.extend(["--plan-dir", str(REPO_PLAN_DIR)])
     if zone_opt.strip():
         cmd.extend(["--zone", zone_opt.strip()])
     if base_week_opt > 0:
         cmd.extend(["--base-week", str(int(base_week_opt))])
 
-    if plan_file is not None:
-        plan_name = sanitize_filename(plan_file.name)
-        plan_path = aux_dir / plan_name
-        plan_path.write_bytes(plan_file.getvalue())
-        if plan_name.lower().endswith(".csv"):
-            cmd.extend(["--masterplan-csv", str(plan_path)])
-        else:
-            cmd.extend(["--plan", str(plan_path)])
+    if plan_json_path is not None:
+        cmd.extend(["--plan", str(plan_json_path)])
+    elif masterplan_csv_path is not None:
+        cmd.extend(["--masterplan-csv", str(masterplan_csv_path)])
 
-    if weather_file is not None:
-        w_path = aux_dir / sanitize_filename(weather_file.name)
-        w_path.write_bytes(weather_file.getvalue())
-        cmd.extend(["--weather-csv", str(w_path)])
+    if weather_csv_path is not None:
+        cmd.extend(["--weather-csv", str(weather_csv_path)])
 
     env = os.environ.copy()
     env["PYTHONIOENCODING"] = "utf-8"
@@ -324,6 +400,135 @@ def run_training_subprocess(
     except Exception:
         pass
     return True, cmd_str, combined_log, payload
+
+
+def evaluate_and_maybe_auto_train() -> None:
+    """
+    현재 누적 데이터·체크포인트 상태를 평가하고,
+    조건(자동학습 활성 · 최소 샘플 충족 · 신규 실측 N건 이상 증가 · 지문 변동)이 맞을 때만 자동학습을 1회 실행한다.
+    """
+    st.session_state["just_auto_trained_msg"] = ""
+    work_calib_dir = sync_managed_files_to_workdir()
+    plan_file = st.session_state.get("tab2_plan_upload")
+    weather_file = st.session_state.get("tab2_weather_upload")
+    plan_json_path, masterplan_csv_path, weather_csv_path = resolve_aux_paths(plan_file, weather_file)
+
+    min_weeks = int(st.session_state.get("cfg_min_weeks", 4))
+    zone_opt = str(st.session_state.get("cfg_zone_opt", "") or "")
+    base_week_opt = int(st.session_state.get("cfg_base_week_opt", 0))
+    auto_enabled = bool(st.session_state.get("auto_train_enabled", True))
+    min_new_obs = int(st.session_state.get("auto_min_new_obs", 1))
+
+    snapshot = ml_engine.inspect_data_snapshot(
+        calib_dir=str(work_calib_dir),
+        weather_csv_path=str(weather_csv_path) if weather_csv_path else None,
+        plan_path=str(plan_json_path) if plan_json_path else None,
+        masterplan_csv_path=str(masterplan_csv_path) if masterplan_csv_path else None,
+        weather_dir=str(REPO_WEATHER_DIR),
+        plan_dir=str(REPO_PLAN_DIR),
+        min_weeks=min_weeks,
+        zone_id=zone_opt.strip() or None,
+        base_week=base_week_opt if base_week_opt > 0 else None,
+    )
+
+    session_state_path = get_session_state_file()
+    train_state, state_src = ml_engine.load_train_state(REPO_STATE_FILE, fallback_state_path=session_state_path)
+
+    # 세션 메모리 내 기존 history가 더 최신이면 병합 유지
+    mem_state = st.session_state.get("train_state")
+    if isinstance(mem_state, dict) and (mem_state.get("history") or mem_state.get("last_fingerprint")):
+        if state_src == "empty":
+            train_state = mem_state
+            state_src = "session_memory"
+        elif len(mem_state.get("history") or []) > len(train_state.get("history") or []):
+            train_state["history"] = mem_state["history"]
+
+    # 체크포인트 파일이 비어 있으면 ml_pred.json에서 안전 복구 (Streamlit Cloud 재시작 대응)
+    if state_src == "empty" and not train_state.get("last_fingerprint"):
+        active_payload, _ = resolve_active_ml_state()
+        recovered = ml_engine.reconstruct_state_from_payload(active_payload, snapshot)
+        if recovered is not None:
+            train_state = recovered
+            state_src = "recovered_ml_pred"
+            ml_engine.save_train_state(train_state, REPO_STATE_FILE, fallback_state_path=session_state_path)
+
+    auto_eval = ml_engine.evaluate_auto_train_trigger(
+        snapshot=snapshot,
+        state=train_state,
+        min_weeks=min_weeks,
+        min_new_obs=min_new_obs,
+        auto_enabled=auto_enabled,
+    )
+
+    cur_fp = str(snapshot.get("fingerprint") or "")
+    if auto_eval["should_train"] and cur_fp != st.session_state.get("attempted_auto_fp", ""):
+        st.session_state["attempted_auto_fp"] = cur_fp
+        session_out_json = Path(st.session_state["session_work_dir"]) / "ml_pred.json"
+        with st.spinner(f"🔄 자동학습 실행 중... ({auto_eval['reason']})"):
+            ok, cmd_str, log_text, payload = run_training_subprocess(
+                calib_dir=work_calib_dir,
+                out_json_path=session_out_json,
+                min_weeks=min_weeks,
+                zone_opt=zone_opt,
+                base_week_opt=base_week_opt,
+                plan_file=plan_file,
+                weather_file=weather_file,
+            )
+        st.session_state["last_run_cmd"] = cmd_str
+        st.session_state["last_run_log"] = log_text
+        if ok and payload is not None:
+            trained_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            st.session_state["ml_pred_payload"] = payload
+            st.session_state["ml_pred_meta"] = build_ml_meta_from_payload(
+                payload, "조건부 자동학습", updated_at=trained_at
+            )
+            st.session_state["last_run_error"] = ""
+            st.session_state["just_auto_trained_msg"] = (
+                f"🔄 자동학습 완료 ({trained_at}): {auto_eval['reason']} — "
+                f"1번 시뮬레이터 탭과 ml_pred.json이 최신 예측으로 갱신되었습니다."
+            )
+            train_state = ml_engine.record_train_run_in_state(
+                state=train_state,
+                snapshot=snapshot,
+                payload=payload,
+                mode_label="자동학습",
+                trigger_reason=auto_eval["reason"],
+                delta_obs=auto_eval["delta_obs"],
+                status="성공",
+            )
+            saved_primary, _ = ml_engine.save_train_state(
+                train_state, REPO_STATE_FILE, fallback_state_path=session_state_path
+            )
+            st.session_state["state_saved_primary"] = saved_primary
+            auto_eval = ml_engine.evaluate_auto_train_trigger(
+                snapshot=snapshot,
+                state=train_state,
+                min_weeks=min_weeks,
+                min_new_obs=min_new_obs,
+                auto_enabled=auto_enabled,
+            )
+        else:
+            st.session_state["last_run_error"] = log_text
+            st.session_state["just_auto_trained_msg"] = ""
+            train_state = ml_engine.record_train_run_in_state(
+                state=train_state,
+                snapshot=snapshot,
+                payload=None,
+                mode_label="자동학습",
+                trigger_reason=auto_eval["reason"],
+                delta_obs=auto_eval["delta_obs"],
+                status="실패",
+                error_msg=log_text,
+            )
+            saved_primary, _ = ml_engine.save_train_state(
+                train_state, REPO_STATE_FILE, fallback_state_path=session_state_path
+            )
+            st.session_state["state_saved_primary"] = saved_primary
+
+    st.session_state["train_state"] = train_state
+    st.session_state["state_source"] = state_src
+    st.session_state["last_snapshot"] = snapshot
+    st.session_state["last_auto_eval"] = auto_eval
 
 
 def build_simulator_embed_html(
@@ -723,6 +928,7 @@ st.set_page_config(
 )
 apply_light_blue_theme_css()
 ensure_session_state()
+evaluate_and_maybe_auto_train()
 
 st.markdown(
     """
@@ -735,12 +941,17 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-tab_sim, tab_train = st.tabs(["1. 생리보정 수확량 시뮬레이터", "2. 업로드 데이터 ML 학습"])
+tab_sim, tab_train, tab_auto = st.tabs(
+    ["1. 생리보정 수확량 시뮬레이터", "2. 업로드 데이터 ML 학습", "3. ML 자동학습"]
+)
 
 # ------------------------------------------------------------------------------
 # TAB 1 (기본 탭): public/simulator.html 임베드 및 최신 ml_pred.json 자동 반영
 # ------------------------------------------------------------------------------
 with tab_sim:
+    if st.session_state.get("just_auto_trained_msg"):
+        st.info(st.session_state["just_auto_trained_msg"])
+
     payload_cur, ml_meta = resolve_active_ml_state()
     if payload_cur is not None:
         files_used = ml_meta.get("files_used") or []
@@ -765,7 +976,7 @@ with tab_sim:
 
 
 # ------------------------------------------------------------------------------
-# TAB 2: 다중 CSV/엑셀 업로드 · 학습 설정/계획/실적 1·2·3단계 구조 · ML 학습 실행
+# TAB 2: 다중 CSV/엑셀 업로드 · 학습 설정/계획/실적 1·2·3단계 구조 · 수동 ML 학습 실행
 # ------------------------------------------------------------------------------
 with tab_train:
     with st.expander("ℹ️ Streamlit Cloud 이용 안내 (파일 유지 및 저장 방법)", expanded=False):
@@ -779,7 +990,10 @@ with tab_train:
         )
 
     st.subheader("⚙️ ML 학습 설정")
-    st.caption("공통 연결 키: `date(YYYY-MM-DD)` · `year` · `month` · `iso_week` · `week_no` · `zone_id` 기준으로 기상·계획·실적 데이터를 자동 정규화·매칭합니다.")
+    st.caption(
+        "공통 연결 키: `date(YYYY-MM-DD)` · `year` · `month` · `iso_week` · `week_no` · `zone_id` 기준으로 기상·계획·실적 데이터를 자동 정규화·매칭합니다. "
+        "조건부 자동학습 설정·현황·이력은 **「3. ML 자동학습」** 탭에서 확인할 수 있습니다."
+    )
 
     # 1. 학습 설정
     with st.container(border=True):
@@ -790,14 +1004,14 @@ with tab_train:
                 "최소 학습 실측 샘플 수 (--min-weeks)",
                 min_value=1,
                 max_value=52,
-                value=4,
                 step=1,
+                key="cfg_min_weeks",
                 help="업로드된 실측 데이터 합계가 이 수보다 적으면 학습이 중단됩니다.",
             )
         with opt2:
             zone_opt = st.text_input(
                 "대상 구역/작기 지정 (선택, --zone)",
-                value="",
+                key="cfg_zone_opt",
                 placeholder="비워두면 자동 선택 (예: Zone_A)",
             )
         with opt3:
@@ -805,9 +1019,13 @@ with tab_train:
                 "학습 기준 마지막 주차 (--base-week, 0=자동)",
                 min_value=0,
                 max_value=104,
-                value=0,
                 step=1,
+                key="cfg_base_week_opt",
             )
+
+        repo_weather = ml_engine.auto_discover_weather_csv(str(REPO_WEATHER_DIR))
+        if repo_weather is not None:
+            st.caption(f"📁 저장소 누적 기상 CSV 감지됨: `data/weather/{repo_weather.name}` (미업로드 시 자동 사용)")
 
         weather_upload = st.file_uploader(
             "기상 관측 CSV (기상청 ASOS / Open-Meteo)",
@@ -816,10 +1034,19 @@ with tab_train:
             key="tab2_weather_upload",
             help="외부 일사량/기온 보정이 필요할 때 선택적으로 업로드하세요.",
         )
+        cur_w_sig = f"{weather_upload.name}:{len(weather_upload.getvalue())}" if weather_upload is not None else ""
+        if cur_w_sig != st.session_state.get("prev_weather_sig", ""):
+            st.session_state["prev_weather_sig"] = cur_w_sig
+            if st.session_state.get("auto_train_enabled", True):
+                st.rerun()
 
     # 2. 계획 파일 업로드
     with st.container(border=True):
         st.markdown("#### 2. 계획 파일 업로드")
+        _, repo_plan = ml_engine.auto_discover_input(plan_dir=str(REPO_PLAN_DIR))
+        if repo_plan is not None and REPO_PLAN_DIR in repo_plan.parents:
+            st.caption(f"📁 저장소 누적 기준 계획 감지됨: `data/plan/{repo_plan.name}` (미업로드 시 자동 사용)")
+
         plan_upload = st.file_uploader(
             "시뮬레이터 계획 (JSON 또는 마스터플랜 CSV)",
             type=["json", "csv"],
@@ -827,6 +1054,11 @@ with tab_train:
             key="tab2_plan_upload",
             help="simulator.html에서 [계획 저장(JSON)] 또는 [마스터플랜 CSV 다운로드]로 저장한 파일이 있으면 함께 연결할 수 있습니다.",
         )
+        cur_p_sig = f"{plan_upload.name}:{len(plan_upload.getvalue())}" if plan_upload is not None else ""
+        if cur_p_sig != st.session_state.get("prev_plan_sig", ""):
+            st.session_state["prev_plan_sig"] = cur_p_sig
+            if st.session_state.get("auto_train_enabled", True):
+                st.rerun()
 
     # 3. 실적 파일 업로드
     with st.container(border=True):
@@ -858,6 +1090,8 @@ with tab_train:
                         added_cnt += 1
                 if added_cnt > 0:
                     st.success(f"{added_cnt}개 파일이 학습 목록에 반영되었습니다.")
+                    if st.session_state.get("auto_train_enabled", True):
+                        st.rerun()
 
         with col_ctrl:
             st.write("")
@@ -920,7 +1154,7 @@ with tab_train:
             disabled=(len(managed) == 0 and plan_upload is None),
         )
     with run_col2:
-        st.caption("버튼을 누르면 목록의 모든 CSV/엑셀 파일을 병합·중복제거한 뒤 RandomForest 모델로 학습하여 `ml_pred.json`을 생성하고 1번 시뮬레이터 탭에 자동 반영합니다.")
+        st.caption("버튼을 누르면 목록의 모든 CSV/엑셀 파일을 병합·중복제거한 뒤 RandomForest 모델로 수동 강제 학습하여 `ml_pred.json`과 체크포인트를 갱신하고 1번 시뮬레이터 탭에 자동 반영합니다.")
 
     if run_clicked:
         with st.spinner("실측 파일 병합 및 머신러닝(RandomForest) 학습 실행 중..."):
@@ -937,6 +1171,16 @@ with tab_train:
             )
             st.session_state["last_run_cmd"] = cmd_str
             st.session_state["last_run_log"] = log_text
+            snap_now = st.session_state.get("last_snapshot") or ml_engine.inspect_data_snapshot(
+                calib_dir=str(work_calib_dir),
+                min_weeks=int(min_weeks),
+                zone_id=zone_opt.strip() or None,
+                base_week=int(base_week_opt) if int(base_week_opt) > 0 else None,
+            )
+            cur_state = st.session_state.get("train_state") or {"schema_version": 1, "history": []}
+            prev_obs = int(cur_state.get("last_valid_obs_rows") or 0) if cur_state.get("last_fingerprint") else 0
+            delta_obs = int(snap_now.get("valid_obs_rows") or 0) - prev_obs
+
             if ok and payload is not None:
                 trained_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 st.session_state["ml_pred_payload"] = payload
@@ -945,11 +1189,41 @@ with tab_train:
                 )
                 st.session_state["last_run_error"] = ""
                 st.session_state["just_trained_ok"] = True
+                st.session_state["just_auto_trained_msg"] = ""
+                next_state = ml_engine.record_train_run_in_state(
+                    state=cur_state,
+                    snapshot=snap_now,
+                    payload=payload,
+                    mode_label="수동 강제 학습",
+                    trigger_reason="사용자 수동 학습 버튼 실행",
+                    delta_obs=delta_obs,
+                    status="성공",
+                )
+                saved_primary, _ = ml_engine.save_train_state(
+                    next_state, REPO_STATE_FILE, fallback_state_path=get_session_state_file()
+                )
+                st.session_state["train_state"] = next_state
+                st.session_state["state_saved_primary"] = saved_primary
+                st.session_state["attempted_auto_fp"] = str(snap_now.get("fingerprint") or "")
                 # 1번 시뮬레이터 탭(tab_sim)이 최신 ml_pred_payload로 즉시 재렌더링되도록 재실행
                 st.rerun()
             else:
                 st.session_state["last_run_error"] = log_text
                 st.session_state["just_trained_ok"] = False
+                next_state = ml_engine.record_train_run_in_state(
+                    state=cur_state,
+                    snapshot=snap_now,
+                    payload=None,
+                    mode_label="수동 강제 학습",
+                    trigger_reason="사용자 수동 학습 버튼 실행",
+                    delta_obs=delta_obs,
+                    status="실패",
+                    error_msg=log_text,
+                )
+                ml_engine.save_train_state(
+                    next_state, REPO_STATE_FILE, fallback_state_path=get_session_state_file()
+                )
+                st.session_state["train_state"] = next_state
                 st.error("❌ 학습 실행 중 오류가 발생했습니다. 아래 실행 로그를 확인해 주세요.")
 
     if st.session_state.get("just_trained_ok"):
@@ -1058,3 +1332,174 @@ with tab_train:
         with st.expander("📑 주차별 예측 테이블 및 JSON 원문 보기", expanded=False):
             st.dataframe(pred_df, use_container_width=True, hide_index=True)
             st.json(payload_cur)
+
+
+# ------------------------------------------------------------------------------
+# TAB 3: ML 자동학습 (조건부 자동 재학습 설정 · 상태 · 저장/복구 경로 · 실행 이력)
+# ------------------------------------------------------------------------------
+with tab_auto:
+    st.subheader("🔄 ML 자동학습")
+    st.caption(
+        "누적 실측 데이터(`data/calib_csv/` 및 업로드 파일)의 내용 해시와 유효 실측 샘플(`y_actual`) 증가분을 감지해, "
+        "중복 학습 없이 조건이 충족될 때만 자동으로 재학습하고 `1. 생리보정 수확량 시뮬레이터` 탭에 즉시 반영합니다."
+    )
+
+    if st.session_state.get("just_auto_trained_msg"):
+        st.success(st.session_state["just_auto_trained_msg"])
+
+    # 자동학습 옵션 설정 카드
+    with st.container(border=True):
+        st.markdown("#### 1. 자동학습 트리거 설정")
+        ac1, ac2, ac3 = st.columns([1.4, 1.4, 1.2])
+        with ac1:
+            st.toggle(
+                "자동학습 사용 (누적 데이터 감지 시 자동 재학습)",
+                key="auto_train_enabled",
+                help="켜두면 새 실측 파일/행이 기준 건수 이상 누적되었을 때 자동으로 train_export_ml.py를 실행합니다.",
+            )
+        with ac2:
+            st.number_input(
+                "자동 재학습 기준 (신규 실측 N건 이상 증가 시)",
+                min_value=1,
+                max_value=50,
+                step=1,
+                key="auto_min_new_obs",
+                help="직전 학습 시점의 유효 실측 샘플 수 대비 최소 이 건수 이상 새로 누적되어야 자동학습이 실행됩니다.",
+            )
+        with ac3:
+            st.markdown(
+                f"**연동 학습 기준(2번 탭)**  \n"
+                f"최소 샘플: `{st.session_state.get('cfg_min_weeks', 4)}건` · "
+                f"구역: `{st.session_state.get('cfg_zone_opt') or '자동'}` · "
+                f"기준 주차: `{st.session_state.get('cfg_base_week_opt') or '자동'}`"
+            )
+
+    train_state = st.session_state.get("train_state") or {"schema_version": 1, "history": []}
+    snapshot = st.session_state.get("last_snapshot") or {}
+    auto_eval = st.session_state.get("last_auto_eval") or {}
+
+    is_auto_on = bool(st.session_state.get("auto_train_enabled", True))
+    cur_obs = int(auto_eval.get("current_valid_obs", snapshot.get("valid_obs_rows", 0)) or 0)
+    last_obs = int(auto_eval.get("last_valid_obs", train_state.get("last_valid_obs_rows", 0)) or 0)
+    delta_obs = int(auto_eval.get("delta_obs", cur_obs - last_obs))
+    last_trained_at = str(train_state.get("last_trained_at") or "-")
+    last_mode = str(train_state.get("last_mode") or "-")
+    status_code = str(auto_eval.get("status_code") or "idle")
+    reason_text = str(auto_eval.get("reason") or "상태 계산 대기 중")
+
+    criteria_label = (
+        "비활성"
+        if not is_auto_on
+        else (
+            "충족 (실행 대기)"
+            if auto_eval.get("should_train")
+            else ("최신 반영 완료" if status_code == "no_change" else "대기 (기준 미충족)")
+        )
+    )
+
+    # 현재 상태 요약 지표 카드
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("자동학습 상태", "활성 (ON)" if is_auto_on else "비활성 (OFF)")
+    k2.metric("재학습 기준 충족 여부", criteria_label, delta=f"{delta_obs:+d}건 (vs 직전 {last_obs}건)")
+    k3.metric("현재 유효 실측 샘플", f"{cur_obs}건", delta=f"파일 {snapshot.get('file_count', 0)}개")
+    k4.metric("마지막 학습 시각", last_trained_at, delta=last_mode if last_mode != "-" else None)
+
+    with st.container(border=True):
+        st.markdown("#### 2. 현재 트리거 판정 사유 및 제어")
+        if not is_auto_on:
+            st.warning(f"⏸️ **현재 판정:** {reason_text}")
+        elif status_code in ("insufficient_min_weeks", "no_data", "obs_decreased", "below_new_obs_threshold"):
+            st.info(f"⏳ **현재 판정:** {reason_text}")
+        else:
+            st.success(f"✅ **현재 판정:** {reason_text}")
+
+        b1, b2, b3 = st.columns(3)
+        with b1:
+            if st.button("🔍 누적 데이터 지금 다시 점검", use_container_width=True):
+                st.session_state["attempted_auto_fp"] = ""
+                st.rerun()
+        with b2:
+            state_json_bytes = json.dumps(train_state, ensure_ascii=False, indent=2).encode("utf-8")
+            st.download_button(
+                label="💾 체크포인트(.ml_train_state.json) 백업",
+                data=state_json_bytes,
+                file_name="ml_train_state.json",
+                mime="application/json",
+                use_container_width=True,
+            )
+        with b3:
+            payload_cur, _ = resolve_active_ml_state()
+            if isinstance(payload_cur, dict) and payload_cur.get("predictions"):
+                st.download_button(
+                    label="📥 최신 ml_pred.json 다운로드",
+                    data=json.dumps(payload_cur, ensure_ascii=False, indent=2).encode("utf-8"),
+                    file_name="ml_pred.json",
+                    mime="application/json",
+                    use_container_width=True,
+                )
+            else:
+                st.button("📥 최신 ml_pred.json 다운로드", disabled=True, use_container_width=True)
+
+    # 저장·복구 경로 분리 및 Streamlit Cloud 운영 진단
+    with st.container(border=True):
+        st.markdown("#### 3. 누적 데이터 · 체크포인트 · 결과물 경로 분리 및 복구 상태")
+        state_src = st.session_state.get("state_source", "empty")
+        src_desc_map = {
+            "primary": "저장소 체크포인트 (`data/.ml_train_state.json`) 정상 로드",
+            "fallback": "세션 임시 체크포인트 폴백 로드",
+            "session_memory": "현재 세션 메모리 상태 유지",
+            "recovered_ml_pred": "초기화 감지 → `public/ml_pred.json` 스냅샷에서 체크포인트 자동 복원 완료",
+            "empty": "초기 상태 (아직 학습 이력 없음)",
+        }
+        st.caption(f"체크포인트 복구 상태: **{src_desc_map.get(state_src, state_src)}**")
+
+        path_rows = [
+            {
+                "구분": "누적 실측 원본 폴더",
+                "경로": "data/calib_csv/ (+ 2번 탭 업로드 파일)",
+                "성격": "영구(GitHub) + 세션 병합",
+                "현재 상태": f"파일 {snapshot.get('file_count', 0)}개 · 병합 {snapshot.get('merged_rows', 0)}행 · 유효 {cur_obs}건",
+            },
+            {
+                "구분": "누적 기상·계획 폴더",
+                "경로": "data/weather/ · data/plan/",
+                "성격": "영구(GitHub) 자동 탐색",
+                "현재 상태": f"기상={snapshot.get('weather_file') or '-'} · 계획={snapshot.get('plan_file') or '-'}",
+            },
+            {
+                "구분": "학습 체크포인트 · 이력",
+                "경로": "data/.ml_train_state.json",
+                "성격": "지문·이력 저장(미존재 시 ml_pred.json 복원)",
+                "현재 상태": f"지문 `{str(train_state.get('last_fingerprint') or '-')[:12]}` · 이력 {len(train_state.get('history') or [])}건",
+            },
+            {
+                "구분": "예측 결과 JSON",
+                "경로": "public/ml_pred.json (+ 세션 workdir)",
+                "성격": "1번 시뮬레이터 자동 연동 산출물",
+                "현재 상태": f"생성 시각={last_trained_at}",
+            },
+        ]
+        st.dataframe(pd.DataFrame(path_rows), use_container_width=True, hide_index=True)
+
+    # 최근 자동학습/수동학습 실행 이력
+    with st.container(border=True):
+        st.markdown("#### 4. 최근 학습 실행 이력")
+        history_rows = train_state.get("history") or []
+        if not history_rows:
+            st.info("아직 기록된 자동·수동 학습 실행 이력이 없습니다. 실측 데이터가 누적되어 조건을 충족하거나 2번 탭에서 수동 학습을 실행하면 이력이 누적됩니다.")
+        else:
+            hist_table = []
+            for h in history_rows:
+                hist_table.append({
+                    "실행 시각": h.get("timestamp", "-"),
+                    "구분": h.get("mode", "-"),
+                    "결과": h.get("status", "-"),
+                    "트리거 사유": h.get("trigger_reason", "-"),
+                    "파일 수": h.get("file_count", 0),
+                    "유효 실측": f"{h.get('valid_obs_rows', 0)}건",
+                    "증감": f"{int(h.get('delta_obs', 0)):+d}건",
+                    "학습 샘플": f"{h.get('train_samples', 0)}건",
+                    "MAE (kg/㎡)": f"{h['mae']:.4f}" if isinstance(h.get("mae"), (int, float)) else "-",
+                    "RMSE (kg/㎡)": f"{h['rmse']:.4f}" if isinstance(h.get("rmse"), (int, float)) else "-",
+                })
+            st.dataframe(pd.DataFrame(hist_table), use_container_width=True, hide_index=True)
