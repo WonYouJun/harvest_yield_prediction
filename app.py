@@ -116,6 +116,78 @@ def sanitize_filename(name: str) -> str:
     return safe or "uploaded_data.csv"
 
 
+def validate_ml_payload(data: Any) -> Optional[Dict[str, Any]]:
+    """ml_pred.json 구조가 유효한지 안전하게 검증"""
+    if not isinstance(data, dict):
+        return None
+    preds = data.get("predictions")
+    if not isinstance(preds, list) or len(preds) == 0:
+        return None
+    valid_points = 0
+    for row in preds:
+        if not isinstance(row, dict):
+            continue
+        w_val = row.get("week", row.get("week_no"))
+        y_val = row.get("y_pred", row.get("pred", row.get("yield")))
+        try:
+            if w_val is not None and y_val is not None and float(w_val) >= 1 and float(y_val) == float(y_val):
+                valid_points += 1
+        except (TypeError, ValueError):
+            continue
+    return data if valid_points > 0 else None
+
+
+def build_ml_meta_from_payload(payload: Dict[str, Any], source_label: str, updated_at: Optional[str] = None) -> Dict[str, Any]:
+    files_used = payload.get("calib_files_used") or []
+    preds = payload.get("predictions") or []
+    return {
+        "source_label": source_label,
+        "updated_at": updated_at or str(payload.get("generated_at") or datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+        "zone": str(payload.get("zone") or "-"),
+        "model": str(payload.get("model") or "RandomForestRegressor"),
+        "pred_weeks": len(preds),
+        "train_samples": payload.get("train_samples", payload.get("matched_obs_weeks", 0)),
+        "files_used": [str(f) for f in files_used],
+        "mae": payload.get("mae"),
+        "rmse": payload.get("rmse"),
+    }
+
+
+def resolve_active_ml_state() -> Tuple[Optional[Dict[str, Any]], Dict[str, Any]]:
+    """세션 메모리 -> 세션 작업 폴더 ml_pred.json -> 저장소 기본 public/ml_pred.json 순으로 안전하게 최신 ML 결과 로드"""
+    mem_payload = validate_ml_payload(st.session_state.get("ml_pred_payload"))
+    if mem_payload is not None:
+        meta = st.session_state.get("ml_pred_meta") or build_ml_meta_from_payload(mem_payload, "세션 학습 결과")
+        return mem_payload, meta
+
+    session_json = Path(st.session_state["session_work_dir"]) / "ml_pred.json"
+    if session_json.exists():
+        try:
+            loaded = validate_ml_payload(json.loads(session_json.read_text(encoding="utf-8")))
+            if loaded is not None:
+                mtime_str = datetime.fromtimestamp(session_json.stat().st_mtime).strftime("%Y-%m-%d %H:%M:%S")
+                meta = build_ml_meta_from_payload(loaded, "수동 ML 학습", updated_at=mtime_str)
+                st.session_state["ml_pred_payload"] = loaded
+                st.session_state["ml_pred_meta"] = meta
+                return loaded, meta
+        except Exception:
+            pass
+
+    if PUBLIC_ML_PRED.exists():
+        try:
+            loaded = validate_ml_payload(json.loads(PUBLIC_ML_PRED.read_text(encoding="utf-8")))
+            if loaded is not None:
+                mtime_str = datetime.fromtimestamp(PUBLIC_ML_PRED.stat().st_mtime).strftime("%Y-%m-%d %H:%M:%S")
+                meta = build_ml_meta_from_payload(loaded, "저장소 기본 ml_pred.json", updated_at=mtime_str)
+                st.session_state["ml_pred_payload"] = loaded
+                st.session_state["ml_pred_meta"] = meta
+                return loaded, meta
+        except Exception:
+            pass
+
+    return None, {}
+
+
 def ensure_session_state() -> None:
     if "uploader_key" not in st.session_state:
         st.session_state["uploader_key"] = 0
@@ -139,12 +211,19 @@ def ensure_session_state() -> None:
                         "meta": meta,
                     }
     if "ml_pred_payload" not in st.session_state:
-        if PUBLIC_ML_PRED.exists():
-            try:
-                st.session_state["ml_pred_payload"] = json.loads(PUBLIC_ML_PRED.read_text(encoding="utf-8"))
-            except Exception:
-                st.session_state["ml_pred_payload"] = None
-        else:
+        st.session_state["ml_pred_payload"] = None
+    if "ml_pred_meta" not in st.session_state:
+        st.session_state["ml_pred_meta"] = {}
+    if st.session_state["ml_pred_payload"] is None and PUBLIC_ML_PRED.exists():
+        try:
+            loaded = validate_ml_payload(json.loads(PUBLIC_ML_PRED.read_text(encoding="utf-8")))
+            if loaded is not None:
+                mtime_str = datetime.fromtimestamp(PUBLIC_ML_PRED.stat().st_mtime).strftime("%Y-%m-%d %H:%M:%S")
+                st.session_state["ml_pred_payload"] = loaded
+                st.session_state["ml_pred_meta"] = build_ml_meta_from_payload(
+                    loaded, "저장소 기본 ml_pred.json", updated_at=mtime_str
+                )
+        except Exception:
             st.session_state["ml_pred_payload"] = None
     if "last_run_log" not in st.session_state:
         st.session_state["last_run_log"] = ""
@@ -152,6 +231,8 @@ def ensure_session_state() -> None:
         st.session_state["last_run_error"] = ""
     if "last_run_cmd" not in st.session_state:
         st.session_state["last_run_cmd"] = ""
+    if "just_trained_ok" not in st.session_state:
+        st.session_state["just_trained_ok"] = False
 
 
 def sync_managed_files_to_workdir() -> Path:
@@ -230,7 +311,10 @@ def run_training_subprocess(
     if not out_json_path.exists():
         return False, cmd_str, combined_log + "\n결과 파일(ml_pred.json)이 생성되지 않았습니다.", None
 
-    payload = json.loads(out_json_path.read_text(encoding="utf-8"))
+    raw_payload = json.loads(out_json_path.read_text(encoding="utf-8"))
+    payload = validate_ml_payload(raw_payload)
+    if payload is None:
+        return False, cmd_str, combined_log + "\n생성된 ml_pred.json 형식이 올바르지 않거나 예측 데이터가 비어 있습니다.", None
     # 로컬/단일 실행 환경 호환을 위해 public/ml_pred.json에도 동기화 시도
     try:
         PUBLIC_ML_PRED.parent.mkdir(parents=True, exist_ok=True)
@@ -240,19 +324,31 @@ def run_training_subprocess(
     return True, cmd_str, combined_log, payload
 
 
-def build_simulator_embed_html(ml_payload: Optional[Dict[str, Any]]) -> str:
+def build_simulator_embed_html(
+    ml_payload: Optional[Dict[str, Any]],
+    ml_meta: Optional[Dict[str, Any]] = None,
+) -> str:
     """public/simulator.html을 읽고 생성된 ml_pred.json을 window.__PRELOADED_ML_PRED__로 안전 주입"""
     if not SIMULATOR_HTML.exists():
         return "<h3>public/simulator.html 파일을 찾을 수 없습니다.</h3>"
     html_text = SIMULATOR_HTML.read_text(encoding="utf-8")
-    if ml_payload is None:
+    valid_payload = validate_ml_payload(ml_payload)
+    if valid_payload is None:
         return html_text
 
-    safe_json = json.dumps(ml_payload, ensure_ascii=False).replace("</", "<\\/")
+    safe_json = json.dumps(valid_payload, ensure_ascii=False).replace("</", "<\\/")
+    source_desc = "ml_pred.json (Streamlit 학습 결과)"
+    stamp = ""
+    if isinstance(ml_meta, dict) and ml_meta.get("updated_at"):
+        source_desc = f"ml_pred.json ({ml_meta.get('source_label', 'ML 학습')} · {ml_meta['updated_at']})"
+        stamp = str(ml_meta["updated_at"])
+    safe_label = json.dumps(source_desc, ensure_ascii=False).replace("</", "<\\/")
+
     inject_script = (
+        f"<!-- ml-preload-stamp: {stamp} -->\n"
         f"<script>\n"
         f"window.__PRELOADED_ML_PRED__ = {safe_json};\n"
-        f'window.__PRELOADED_ML_PRED_NAME__ = "ml_pred.json (Streamlit 학습 결과)";\n'
+        f"window.__PRELOADED_ML_PRED_NAME__ = {safe_label};\n"
         f"</script>\n"
     )
     if "</head>" in html_text:
@@ -509,6 +605,13 @@ def apply_sage_theme_css() -> None:
             overflow: hidden;
         }
 
+        [data-testid="stVerticalBlockBorderWrapper"] {
+            background-color: var(--sage-surface) !important;
+            border: 1px solid var(--sage-border) !important;
+            border-radius: 12px !important;
+            box-shadow: 0 1px 2px rgba(20, 63, 51, 0.03);
+        }
+
         /* 10. 시뮬레이터(simulator.html) 임베드 프레임 조화 */
         [data-testid="stIFrame"],
         [data-testid="stCustomComponentV1"] iframe,
@@ -555,7 +658,7 @@ def apply_sage_theme_css() -> None:
 # Streamlit UI 구성
 # ==============================================================================
 st.set_page_config(
-    page_title="토마토 스마트팜 ML 학습 · 시뮬레이터",
+    page_title="토마토 스마트팜 생리보정 · ML 수확량 시뮬레이터",
     page_icon="🍅",
     layout="wide",
 )
@@ -565,66 +668,56 @@ ensure_session_state()
 st.markdown(
     """
     <div class="app-hero-banner">
-        <div class="app-hero-sub">여러 개의 CSV · 엑셀(.xlsx, .xls) 실측 파일을 업로드하고 버튼 한 번으로 머신러닝 학습 및 시뮬레이터 연동을 실행합니다.</div>
-        <h1 class="app-hero-title">🍅 토마토 스마트팜 ML 학습 및 수확량 예측 시뮬레이터</h1>
+        <div class="app-hero-sub">동적 생리보정 시뮬레이션과 다중 CSV · 엑셀(.xlsx, .xls) 기반 수동 ML 학습 결과를 하나의 화면에서 연동합니다.</div>
+        <h1 class="app-hero-title">🍅 토마토 스마트팜 생리보정 수확량 시뮬레이터</h1>
     </div>
     """,
     unsafe_allow_html=True,
 )
 
-with st.expander("ℹ️ Streamlit Cloud 이용 안내 (파일 유지 및 저장 방법)", expanded=False):
-    st.markdown(
-        """
-        - **다중 파일 지원**: CSV(`.csv`, UTF-8/CP949/EUC-KR 자동 인식)와 엑셀(`.xlsx`, `.xls`) 파일을 여러 개 동시에 올릴 수 있습니다.
-        - **임시 저장소 주의**: Streamlit Cloud는 앱이 절전(Sleep)되거나 재시작되면 서버의 임시 파일이 초기화될 수 있습니다.
-          학습 완료 후 아래 **「ml_pred.json 다운로드」** 버튼으로 결과 파일을 PC에 보관하시는 것을 권장합니다.
-        - **시뮬레이터 연동**: 학습이 완료되면 **「🌱 토마토 스마트팜 시뮬레이터」** 탭의 주별 그래프에 방금 생성된 ML 예측선이 자동으로 겹쳐 표시됩니다.
-        """
-    )
-
-with st.sidebar:
-    st.header("⚙️ ML 학습 설정")
-    min_weeks = st.number_input(
-        "최소 학습 실측 샘플 수 (--min-weeks)",
-        min_value=1,
-        max_value=52,
-        value=4,
-        step=1,
-        help="업로드된 실측 데이터 합계가 이 수보다 적으면 학습이 중단됩니다.",
-    )
-    zone_opt = st.text_input(
-        "대상 구역/작기 지정 (선택, --zone)",
-        value="",
-        placeholder="비워두면 자동 선택 (예: Zone_A)",
-    )
-    base_week_opt = st.number_input(
-        "학습 기준 마지막 주차 (--base-week, 0=자동)",
-        min_value=0,
-        max_value=104,
-        value=0,
-        step=1,
-    )
-    st.divider()
-    st.subheader("📎 선택 입력 (마스터플랜 · 기상 CSV)")
-    plan_upload = st.file_uploader(
-        "시뮬레이터 계획 JSON 또는 마스터플랜 CSV",
-        type=["json", "csv"],
-        accept_multiple_files=False,
-        help="simulator.html에서 [계획 저장(JSON)] 또는 [마스터플랜 CSV 다운로드]로 저장한 파일이 있으면 함께 연결할 수 있습니다.",
-    )
-    weather_upload = st.file_uploader(
-        "기상 관측 CSV (기상청 ASOS / Open-Meteo)",
-        type=["csv"],
-        accept_multiple_files=False,
-        help="외부 일사량/기온 보정이 필요할 때 선택적으로 업로드하세요.",
-    )
-
-tab_train, tab_sim = st.tabs(["📤 1. 실측 파일 업로드 · ML 학습", "🌱 2. 토마토 스마트팜 시뮬레이터 (simulator.html)"])
+tab_sim, tab_train = st.tabs(["1. 생리보정 수확량 시뮬레이터", "2. 업로드 데이터 ML 학습"])
 
 # ------------------------------------------------------------------------------
-# TAB 1: 다중 CSV/엑셀 업로드 · 파일 관리 · ML 학습 실행 · 결과 확인/다운로드
+# TAB 1 (기본 탭): public/simulator.html 임베드 및 최신 ml_pred.json 자동 반영
+# ------------------------------------------------------------------------------
+with tab_sim:
+    payload_cur, ml_meta = resolve_active_ml_state()
+    if payload_cur is not None:
+        files_used = ml_meta.get("files_used") or []
+        files_summary = f" · 파일 {len(files_used)}개" if files_used else ""
+        mae_v = ml_meta.get("mae")
+        mae_summary = f" · MAE={mae_v:.3f}" if isinstance(mae_v, (int, float)) else ""
+        st.success(
+            f"✅ 현재 반영된 ML 예측 결과: **{ml_meta.get('source_label', 'ML 학습')}** "
+            f"(생성: {ml_meta.get('updated_at', '-')} · 구역: {ml_meta.get('zone', '-')} · "
+            f"예측 {ml_meta.get('pred_weeks', 0)}주 · 학습 샘플 {ml_meta.get('train_samples', 0)}건"
+            f"{files_summary}{mae_summary}) — 아래 시뮬레이터 그래프에 자동 반영되었습니다."
+        )
+    else:
+        st.info(
+            "💡 현재 연동된 외부 ML 예측 JSON이 없어 시뮬레이터 기본 물리·생리보정 모드로 표시됩니다. "
+            "별도 실측 데이터로 학습하려면 **「2. 업로드 데이터 ML 학습」** 탭에서 학습을 실행하거나, "
+            "시뮬레이터 내부에서 직접 실측 CSV 또는 `ml_pred.json` 파일을 불러올 수 있습니다."
+        )
+
+    embedded_html = build_simulator_embed_html(payload_cur, ml_meta)
+    components.html(embedded_html, height=1380, scrolling=True)
+
+
+# ------------------------------------------------------------------------------
+# TAB 2: 다중 CSV/엑셀 업로드 · 학습 설정/선택 입력 · ML 학습 실행 · 결과 확인/다운로드
 # ------------------------------------------------------------------------------
 with tab_train:
+    with st.expander("ℹ️ Streamlit Cloud 이용 안내 (파일 유지 및 저장 방법)", expanded=False):
+        st.markdown(
+            """
+            - **다중 파일 지원**: CSV(`.csv`, UTF-8/CP949/EUC-KR 자동 인식)와 엑셀(`.xlsx`, `.xls`) 파일을 여러 개 동시에 올릴 수 있습니다.
+            - **임시 저장소 주의**: Streamlit Cloud는 앱이 절전(Sleep)되거나 재시작되면 서버의 임시 파일이 초기화될 수 있습니다.
+              학습 완료 후 아래 **「ml_pred.json 다운로드」** 버튼으로 결과 파일을 PC에 보관하시는 것을 권장합니다.
+            - **시뮬레이터 자동 반영**: 학습이 완료되면 **「1. 생리보정 수확량 시뮬레이터」** 탭으로 이동했을 때 방금 생성된 ML 예측선이 주별 그래프에 자동으로 겹쳐 표시됩니다.
+            """
+        )
+
     col_up, col_ctrl = st.columns([3, 1])
     with col_up:
         new_uploads = st.file_uploader(
@@ -685,7 +778,6 @@ with tab_train:
             })
         st.dataframe(pd.DataFrame(summary_rows), use_container_width=True, hide_index=True)
 
-        # 개별 파일 미리보기 및 제외 버튼
         with st.expander("🔍 업로드 파일별 상세 미리보기 및 개별 제외", expanded=False):
             for fname in list(managed.keys()):
                 item = managed[fname]
@@ -705,6 +797,52 @@ with tab_train:
                     st.dataframe(meta["preview_df"], use_container_width=True, hide_index=True)
                 st.divider()
 
+    # 기존 사이드바의 ML 학습 설정 및 선택 입력을 2번 탭 내부로 통합 배치
+    with st.container(border=True):
+        st.subheader("⚙️ ML 학습 설정 및 선택 입력")
+        opt1, opt2, opt3 = st.columns(3)
+        with opt1:
+            min_weeks = st.number_input(
+                "최소 학습 실측 샘플 수 (--min-weeks)",
+                min_value=1,
+                max_value=52,
+                value=4,
+                step=1,
+                help="업로드된 실측 데이터 합계가 이 수보다 적으면 학습이 중단됩니다.",
+            )
+        with opt2:
+            zone_opt = st.text_input(
+                "대상 구역/작기 지정 (선택, --zone)",
+                value="",
+                placeholder="비워두면 자동 선택 (예: Zone_A)",
+            )
+        with opt3:
+            base_week_opt = st.number_input(
+                "학습 기준 마지막 주차 (--base-week, 0=자동)",
+                min_value=0,
+                max_value=104,
+                value=0,
+                step=1,
+            )
+
+        aux1, aux2 = st.columns(2)
+        with aux1:
+            plan_upload = st.file_uploader(
+                "📎 선택 입력: 시뮬레이터 계획 JSON 또는 마스터플랜 CSV",
+                type=["json", "csv"],
+                accept_multiple_files=False,
+                key="tab2_plan_upload",
+                help="simulator.html에서 [계획 저장(JSON)] 또는 [마스터플랜 CSV 다운로드]로 저장한 파일이 있으면 함께 연결할 수 있습니다.",
+            )
+        with aux2:
+            weather_upload = st.file_uploader(
+                "📎 선택 입력: 기상 관측 CSV (기상청 ASOS / Open-Meteo)",
+                type=["csv"],
+                accept_multiple_files=False,
+                key="tab2_weather_upload",
+                help="외부 일사량/기온 보정이 필요할 때 선택적으로 업로드하세요.",
+            )
+
     st.divider()
     run_col1, run_col2 = st.columns([2, 3])
     with run_col1:
@@ -715,7 +853,7 @@ with tab_train:
             disabled=(len(managed) == 0 and plan_upload is None),
         )
     with run_col2:
-        st.caption("버튼을 누르면 목록의 모든 CSV/엑셀 파일을 병합·중복제거한 뒤 RandomForest 모델로 학습하여 `ml_pred.json`을 생성합니다.")
+        st.caption("버튼을 누르면 목록의 모든 CSV/엑셀 파일을 병합·중복제거한 뒤 RandomForest 모델로 학습하여 `ml_pred.json`을 생성하고 1번 시뮬레이터 탭에 자동 반영합니다.")
 
     if run_clicked:
         with st.spinner("실측 파일 병합 및 머신러닝(RandomForest) 학습 실행 중..."):
@@ -733,12 +871,23 @@ with tab_train:
             st.session_state["last_run_cmd"] = cmd_str
             st.session_state["last_run_log"] = log_text
             if ok and payload is not None:
+                trained_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 st.session_state["ml_pred_payload"] = payload
+                st.session_state["ml_pred_meta"] = build_ml_meta_from_payload(
+                    payload, "수동 ML 학습", updated_at=trained_at
+                )
                 st.session_state["last_run_error"] = ""
-                st.success("✅ ML 학습 및 `ml_pred.json` 생성이 완료되었습니다! 「2. 토마토 스마트팜 시뮬레이터」 탭에서도 바로 확인할 수 있습니다.")
+                st.session_state["just_trained_ok"] = True
+                # 1번 시뮬레이터 탭(tab_sim)이 최신 ml_pred_payload로 즉시 재렌더링되도록 재실행
+                st.rerun()
             else:
                 st.session_state["last_run_error"] = log_text
+                st.session_state["just_trained_ok"] = False
                 st.error("❌ 학습 실행 중 오류가 발생했습니다. 아래 실행 로그를 확인해 주세요.")
+
+    if st.session_state.get("just_trained_ok"):
+        st.session_state["just_trained_ok"] = False
+        st.success("✅ ML 학습 및 `ml_pred.json` 생성이 완료되었습니다! 상단 **「1. 생리보정 수확량 시뮬레이터」** 탭으로 이동하면 방금 생성된 ML 예측선이 자동 반영되어 있습니다.")
 
     if st.session_state["last_run_log"] or st.session_state["last_run_error"]:
         with st.expander("📋 실행 명령어 및 콘솔 로그 (stdout / stderr)", expanded=bool(st.session_state["last_run_error"])):
@@ -747,7 +896,7 @@ with tab_train:
             st.code(st.session_state["last_run_log"] or st.session_state["last_run_error"], language="text")
 
     # 학습 결과 요약 및 다운로드
-    payload_cur = st.session_state.get("ml_pred_payload")
+    payload_cur, _ = resolve_active_ml_state()
     if isinstance(payload_cur, dict) and payload_cur.get("predictions"):
         st.subheader("📊 ML 학습 결과 요약 (ml_pred.json)")
         files_used = payload_cur.get("calib_files_used") or []
@@ -787,24 +936,3 @@ with tab_train:
         with st.expander("📑 주차별 예측 테이블 및 JSON 원문 보기", expanded=False):
             st.dataframe(pred_df, use_container_width=True, hide_index=True)
             st.json(payload_cur)
-
-
-# ------------------------------------------------------------------------------
-# TAB 2: 기존 public/simulator.html 임베드 및 생성된 ml_pred.json 자동 연동
-# ------------------------------------------------------------------------------
-with tab_sim:
-    payload_cur = st.session_state.get("ml_pred_payload")
-    if payload_cur:
-        st.success(
-            f"✅ 학습 결과(`ml_pred.json`, 구역: {payload_cur.get('zone', '-')}, "
-            f"{len(payload_cur.get('predictions', []))}주)가 아래 시뮬레이터 그래프에 자동 연동되었습니다. "
-            "(필요 시 시뮬레이터 내부 [ML JSON 불러오기] / [JSON 파일 선택] 버튼으로도 다시 불러올 수 있습니다.)"
-        )
-    else:
-        st.info(
-            "💡 아직 학습된 `ml_pred.json`이 없습니다. 먼저 **「1. 실측 파일 업로드 · ML 학습」** 탭에서 학습을 실행하거나, "
-            "시뮬레이터 내부에서 직접 실측 CSV 또는 `ml_pred.json` 파일을 불러와 보세요."
-        )
-
-    embedded_html = build_simulator_embed_html(payload_cur)
-    components.html(embedded_html, height=1380, scrolling=True)
