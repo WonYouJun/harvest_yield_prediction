@@ -151,6 +151,10 @@ def build_ml_meta_from_payload(payload: Dict[str, Any], source_label: str, updat
         "updated_at": updated_at or str(payload.get("generated_at") or datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
         "zone": str(payload.get("zone") or "-"),
         "model": str(payload.get("model") or "RandomForestRegressor"),
+        "model_key": str(payload.get("model_key") or "rf"),
+        "selection_metric": str(payload.get("selection_metric") or "mae"),
+        "selection_reason": str(payload.get("selection_reason") or ""),
+        "model_comparison": payload.get("model_comparison") or {},
         "pred_weeks": len(preds),
         "train_samples": payload.get("train_samples", payload.get("matched_obs_weeks", 0)),
         "files_used": [str(f) for f in files_used],
@@ -209,6 +213,10 @@ def ensure_session_state() -> None:
         st.session_state["cfg_zone_opt"] = ""
     if "cfg_base_week_opt" not in st.session_state:
         st.session_state["cfg_base_week_opt"] = 0
+    if "cfg_model_choice" not in st.session_state:
+        st.session_state["cfg_model_choice"] = "auto"
+    if "cfg_select_metric" not in st.session_state:
+        st.session_state["cfg_select_metric"] = "mae"
     if "auto_train_enabled" not in st.session_state:
         st.session_state["auto_train_enabled"] = True
     if "auto_min_new_obs" not in st.session_state:
@@ -337,6 +345,8 @@ def run_training_subprocess(
     base_week_opt: int,
     plan_file: Optional[Any],
     weather_file: Optional[Any],
+    model_choice: str = "auto",
+    select_metric: str = "mae",
 ) -> Tuple[bool, str, str, Optional[Dict[str, Any]]]:
     """train_export_ml.py를 서브프로세스로 실행하고 로그 및 결과 JSON을 반환"""
     plan_json_path, masterplan_csv_path, weather_csv_path = resolve_aux_paths(plan_file, weather_file)
@@ -348,6 +358,10 @@ def run_training_subprocess(
         str(calib_dir),
         "--min-weeks",
         str(int(min_weeks)),
+        "--model",
+        str(model_choice or "auto"),
+        "--select-metric",
+        str(select_metric or "mae"),
         "--output",
         str(out_json_path),
     ]
@@ -416,6 +430,8 @@ def evaluate_and_maybe_auto_train() -> None:
     min_weeks = int(st.session_state.get("cfg_min_weeks", 4))
     zone_opt = str(st.session_state.get("cfg_zone_opt", "") or "")
     base_week_opt = int(st.session_state.get("cfg_base_week_opt", 0))
+    model_choice = str(st.session_state.get("cfg_model_choice", "auto") or "auto")
+    select_metric = str(st.session_state.get("cfg_select_metric", "mae") or "mae")
     auto_enabled = bool(st.session_state.get("auto_train_enabled", True))
     min_new_obs = int(st.session_state.get("auto_min_new_obs", 1))
 
@@ -429,6 +445,8 @@ def evaluate_and_maybe_auto_train() -> None:
         min_weeks=min_weeks,
         zone_id=zone_opt.strip() or None,
         base_week=base_week_opt if base_week_opt > 0 else None,
+        model_choice=model_choice,
+        select_metric=select_metric,
     )
 
     session_state_path = get_session_state_file()
@@ -473,6 +491,8 @@ def evaluate_and_maybe_auto_train() -> None:
                 base_week_opt=base_week_opt,
                 plan_file=plan_file,
                 weather_file=weather_file,
+                model_choice=model_choice,
+                select_metric=select_metric,
             )
         st.session_state["last_run_cmd"] = cmd_str
         st.session_state["last_run_log"] = log_text
@@ -484,8 +504,8 @@ def evaluate_and_maybe_auto_train() -> None:
             )
             st.session_state["last_run_error"] = ""
             st.session_state["just_auto_trained_msg"] = (
-                f"🔄 자동학습 완료 ({trained_at}): {auto_eval['reason']} — "
-                f"1번 시뮬레이터 탭과 ml_pred.json이 최신 예측으로 갱신되었습니다."
+                f"🔄 자동학습 완료 ({trained_at} · 대표 모델: {payload.get('model', '-')}): "
+                f"{auto_eval['reason']} — 1번 시뮬레이터 탭과 ml_pred.json이 최신 예측으로 갱신되었습니다."
             )
             train_state = ml_engine.record_train_run_in_state(
                 state=train_state,
@@ -958,9 +978,10 @@ with tab_sim:
         files_summary = f" · 파일 {len(files_used)}개" if files_used else ""
         mae_v = ml_meta.get("mae")
         mae_summary = f" · MAE={mae_v:.3f}" if isinstance(mae_v, (int, float)) else ""
+        model_label = ml_meta.get("model") or "RandomForestRegressor"
         st.success(
             f"✅ 현재 반영된 ML 예측 결과: **{ml_meta.get('source_label', 'ML 학습')}** "
-            f"(생성: {ml_meta.get('updated_at', '-')} · 구역: {ml_meta.get('zone', '-')} · "
+            f"(모델: **{model_label}** · 생성: {ml_meta.get('updated_at', '-')} · 구역: {ml_meta.get('zone', '-')} · "
             f"예측 {ml_meta.get('pred_weeks', 0)}주 · 학습 샘플 {ml_meta.get('train_samples', 0)}건"
             f"{files_summary}{mae_summary}) — 아래 시뮬레이터 그래프에 자동 반영되었습니다."
         )
@@ -1021,6 +1042,34 @@ with tab_train:
                 max_value=104,
                 step=1,
                 key="cfg_base_week_opt",
+            )
+
+        mopt1, mopt2 = st.columns(2)
+        model_label_map = {
+            "auto": "자동 선택 (RF vs HGB 검증 오차 비교)",
+            "rf": "RandomForestRegressor 고정",
+            "hgb": "HistGradientBoostingRegressor (소표본 시 RF 안전 폴백)",
+        }
+        metric_label_map = {
+            "mae": "검증 MAE 최소 기준 (kg/㎡)",
+            "rmse": "검증 RMSE 최소 기준 (kg/㎡)",
+        }
+        with mopt1:
+            model_choice = st.selectbox(
+                "대표 예측 모델 선택 (--model)",
+                options=["auto", "rf", "hgb"],
+                key="cfg_model_choice",
+                format_func=lambda x: model_label_map.get(x, x),
+                help="RandomForestRegressor와 HistGradientBoostingRegressor를 함께 학습·비교하고 대표 모델을 선택합니다.",
+            )
+        with mopt2:
+            select_metric = st.selectbox(
+                "자동 선택 기준 오차 지표 (--select-metric)",
+                options=["mae", "rmse"],
+                key="cfg_select_metric",
+                format_func=lambda x: metric_label_map.get(x, x),
+                disabled=(model_choice != "auto"),
+                help="자동 선택 모드에서 대표 모델을 고를 때 비교할 검증 오차 기준입니다.",
             )
 
         repo_weather = ml_engine.auto_discover_weather_csv(str(REPO_WEATHER_DIR))
@@ -1154,10 +1203,13 @@ with tab_train:
             disabled=(len(managed) == 0 and plan_upload is None),
         )
     with run_col2:
-        st.caption("버튼을 누르면 목록의 모든 CSV/엑셀 파일을 병합·중복제거한 뒤 RandomForest 모델로 수동 강제 학습하여 `ml_pred.json`과 체크포인트를 갱신하고 1번 시뮬레이터 탭에 자동 반영합니다.")
+        st.caption(
+            "버튼을 누르면 목록의 모든 CSV/엑셀 파일을 병합·중복제거한 뒤 **RandomForestRegressor**와 "
+            "**HistGradientBoostingRegressor**를 함께 비교 학습하여 대표 모델을 선택하고 `ml_pred.json` 및 1번 시뮬레이터 탭에 자동 반영합니다."
+        )
 
     if run_clicked:
-        with st.spinner("실측 파일 병합 및 머신러닝(RandomForest) 학습 실행 중..."):
+        with st.spinner("실측 파일 병합 및 다중 모델(RF · HistGradientBoosting) 비교 학습 실행 중..."):
             work_calib_dir = sync_managed_files_to_workdir()
             session_out_json = Path(st.session_state["session_work_dir"]) / "ml_pred.json"
             ok, cmd_str, log_text, payload = run_training_subprocess(
@@ -1168,6 +1220,8 @@ with tab_train:
                 base_week_opt=int(base_week_opt),
                 plan_file=plan_upload,
                 weather_file=weather_upload,
+                model_choice=str(model_choice),
+                select_metric=str(select_metric),
             )
             st.session_state["last_run_cmd"] = cmd_str
             st.session_state["last_run_log"] = log_text
@@ -1176,6 +1230,8 @@ with tab_train:
                 min_weeks=int(min_weeks),
                 zone_id=zone_opt.strip() or None,
                 base_week=int(base_week_opt) if int(base_week_opt) > 0 else None,
+                model_choice=str(model_choice),
+                select_metric=str(select_metric),
             )
             cur_state = st.session_state.get("train_state") or {"schema_version": 1, "history": []}
             prev_obs = int(cur_state.get("last_valid_obs_rows") or 0) if cur_state.get("last_fingerprint") else 0
@@ -1244,13 +1300,45 @@ with tab_train:
         preds = payload_cur.get("predictions") or []
         mae_v = payload_cur.get("mae")
         rmse_v = payload_cur.get("rmse")
+        sel_model_name = str(payload_cur.get("model") or "RandomForestRegressor")
+        sel_reason = str(payload_cur.get("selection_reason") or "")
+        comp_dict = payload_cur.get("model_comparison") or {}
+
+        st.info(
+            f"🤖 **대표 선택 모델:** `{sel_model_name}`"
+            + (f" — {sel_reason}" if sel_reason else "")
+        )
 
         m1, m2, m3, m4, m5 = st.columns(5)
         m1.metric("구역 / 작기", str(payload_cur.get("zone") or "-"))
         m2.metric("사용된 파일 수", f"{len(files_used)}개")
         m3.metric("학습 샘플 수", f"{payload_cur.get('train_samples', payload_cur.get('matched_obs_weeks', 0))}건")
-        m4.metric("MAE (kg/㎡)", f"{mae_v:.4f}" if isinstance(mae_v, (int, float)) else "-")
-        m5.metric("RMSE (kg/㎡)", f"{rmse_v:.4f}" if isinstance(rmse_v, (int, float)) else "-")
+        m4.metric("대표 MAE (kg/㎡)", f"{mae_v:.4f}" if isinstance(mae_v, (int, float)) else "-")
+        m5.metric("대표 RMSE (kg/㎡)", f"{rmse_v:.4f}" if isinstance(rmse_v, (int, float)) else "-")
+
+        if isinstance(comp_dict, dict) and comp_dict:
+            st.markdown("**⚖️ 모델 성능 비교 (RandomForestRegressor vs HistGradientBoostingRegressor)**")
+            comp_rows = []
+            for mkey in ("rf", "hgb"):
+                item = comp_dict.get(mkey)
+                if not isinstance(item, dict):
+                    continue
+                is_sel = bool(item.get("selected"))
+                st_code = str(item.get("status") or "-")
+                status_txt = "정상 학습" if st_code == "trained" else "소표본 안전 폴백(미적용)"
+                comp_rows.append({
+                    "모델명": str(item.get("name") or mkey.upper()),
+                    "대표 선택": "✅ 대표 선택됨" if is_sel else ("비교 후보" if st_code == "trained" else "미적용"),
+                    "상태": status_txt,
+                    "검증 방식": str(item.get("eval_method") or "-"),
+                    "검증 MAE (kg/㎡)": f"{item['cv_mae']:.4f}" if isinstance(item.get("cv_mae"), (int, float)) else "-",
+                    "검증 RMSE (kg/㎡)": f"{item['cv_rmse']:.4f}" if isinstance(item.get("cv_rmse"), (int, float)) else "-",
+                    "실측 적합 MAE (kg/㎡)": f"{item['mae']:.4f}" if isinstance(item.get("mae"), (int, float)) else "-",
+                    "실측 적합 RMSE (kg/㎡)": f"{item['rmse']:.4f}" if isinstance(item.get("rmse"), (int, float)) else "-",
+                    "비고 / 안전장치": str(item.get("note") or "-"),
+                })
+            if comp_rows:
+                st.dataframe(pd.DataFrame(comp_rows), use_container_width=True, hide_index=True)
 
         dl_col1, dl_col2 = st.columns([1, 2])
         with dl_col1:
@@ -1322,10 +1410,22 @@ with tab_train:
                 st.dataframe(pd.DataFrame(var_rows), use_container_width=True, hide_index=True)
 
         pred_df = pd.DataFrame(preds)
-        chart_cols = [c for c in ("y_pred", "y_actual", "adj_kg") if c in pred_df.columns]
+        has_hgb_curve = "y_pred_hgb" in pred_df.columns and bool(pred_df["y_pred_hgb"].notna().any())
+        candidate_cols = (
+            ("y_pred", "y_pred_rf", "y_pred_hgb", "y_actual", "adj_kg")
+            if has_hgb_curve
+            else ("y_pred", "y_actual", "adj_kg")
+        )
+        chart_cols = [c for c in candidate_cols if c in pred_df.columns]
         if chart_cols and "week" in pred_df.columns:
             chart_df = pred_df.set_index("week")[chart_cols].rename(
-                columns={"y_pred": "ML 예측 (y_pred)", "y_actual": "실측 (y_actual)", "adj_kg": "물리 생리보정 (adj_kg)"}
+                columns={
+                    "y_pred": "대표 ML 예측 (y_pred)",
+                    "y_pred_rf": "RandomForest 예측",
+                    "y_pred_hgb": "HistGradientBoosting 예측",
+                    "y_actual": "실측 (y_actual)",
+                    "adj_kg": "물리 생리보정 (adj_kg)",
+                }
             )
             st.line_chart(chart_df, use_container_width=True)
 
@@ -1367,11 +1467,14 @@ with tab_auto:
                 help="직전 학습 시점의 유효 실측 샘플 수 대비 최소 이 건수 이상 새로 누적되어야 자동학습이 실행됩니다.",
             )
         with ac3:
+            active_model_opt = str(st.session_state.get("cfg_model_choice", "auto") or "auto").upper()
+            active_metric_opt = str(st.session_state.get("cfg_select_metric", "mae") or "mae").upper()
             st.markdown(
                 f"**연동 학습 기준(2번 탭)**  \n"
                 f"최소 샘플: `{st.session_state.get('cfg_min_weeks', 4)}건` · "
                 f"구역: `{st.session_state.get('cfg_zone_opt') or '자동'}` · "
-                f"기준 주차: `{st.session_state.get('cfg_base_week_opt') or '자동'}`"
+                f"기준 주차: `{st.session_state.get('cfg_base_week_opt') or '자동'}`  \n"
+                f"모델: `{active_model_opt}` · 기준 지표: `{active_metric_opt}`"
             )
 
     train_state = st.session_state.get("train_state") or {"schema_version": 1, "history": []}
@@ -1494,6 +1597,7 @@ with tab_auto:
                     "실행 시각": h.get("timestamp", "-"),
                     "구분": h.get("mode", "-"),
                     "결과": h.get("status", "-"),
+                    "선택 모델": h.get("model", "-"),
                     "트리거 사유": h.get("trigger_reason", "-"),
                     "파일 수": h.get("file_count", 0),
                     "유효 실측": f"{h.get('valid_obs_rows', 0)}건",

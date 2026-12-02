@@ -53,6 +53,11 @@ except ImportError:
     SklearnRandomForestRegressor = None  # type: ignore
 
 try:
+    from sklearn.ensemble import HistGradientBoostingRegressor as SklearnHistGradientBoostingRegressor  # type: ignore
+except ImportError:
+    SklearnHistGradientBoostingRegressor = None  # type: ignore
+
+try:
     import openpyxl  # type: ignore
 except ImportError:
     openpyxl = None  # type: ignore
@@ -75,6 +80,11 @@ DEFAULT_WEATHER_DIR = "data/weather"
 DEFAULT_PLAN_DIR = "data/plan"
 DEFAULT_TRAIN_STATE_FILE = "data/.ml_train_state.json"
 SUPPORTED_CALIB_EXTS = (".csv", ".xlsx", ".xls")
+DEFAULT_MODEL_CHOICE = "auto"
+DEFAULT_SELECT_METRIC = "mae"
+MIN_HGB_SAFE_SAMPLES = 6
+SUPPORTED_MODEL_CHOICES = ("auto", "rf", "hgb")
+SUPPORTED_SELECT_METRICS = ("mae", "rmse")
 
 # 공통 연결 키(시간·구역) 표준 정의
 COMMON_KEY_FIELDS: List[str] = [
@@ -2871,15 +2881,233 @@ class PureRandomForestRegressor:
         return [sum(t.predict_one(row) for t in self.trees) / len(self.trees) for row in X]
 
 
+def _clip_ml_pred(val: float, max_bound: float) -> float:
+    if not isinstance(val, (int, float)) or math.isnan(val) or math.isinf(val):
+        return 0.0
+    return min(max_bound, max(0.0, float(val)))
+
+
+def _make_kfold_indices(n: int, n_splits: int, seed: int = 42) -> List[Tuple[List[int], List[int]]]:
+    if n < 2 or n_splits < 2:
+        return []
+    k = min(n, max(2, int(n_splits)))
+    indices = list(range(n))
+    rng = random.Random(seed)
+    rng.shuffle(indices)
+    folds: List[List[int]] = [indices[i::k] for i in range(k)]
+    splits: List[Tuple[List[int], List[int]]] = []
+    for i in range(k):
+        val_idx = folds[i]
+        tr_idx = [idx for j, f in enumerate(folds) if j != i for idx in f]
+        if tr_idx and val_idx:
+            splits.append((tr_idx, val_idx))
+    return splits
+
+
+def _build_rf_model_fn(
+    X_sub: List[List[float]],
+    y_sub: List[float],
+    max_bound: float,
+) -> Tuple[Callable[[List[List[float]]], List[float]], str, str]:
+    n = len(X_sub)
+    leaf_sz = max(1, min(2, n // 2))
+    use_sklearn = SklearnRandomForestRegressor is not None and pd is not None and np is not None
+    if use_sklearn:
+        X_df = pd.DataFrame(X_sub, columns=FEATURES).fillna(0.0)
+        y_ser = pd.Series(y_sub, dtype=float)
+        rf = SklearnRandomForestRegressor(
+            n_estimators=200,
+            max_depth=6,
+            min_samples_leaf=leaf_sz,
+            random_state=42,
+        )
+        rf.fit(X_df, y_ser)
+
+        def predict_batch(rows_x: List[List[float]]) -> List[float]:
+            q_df = pd.DataFrame(rows_x, columns=FEATURES).fillna(0.0)
+            preds = rf.predict(q_df)
+            return [_clip_ml_pred(float(v), max_bound) for v in preds]
+
+        return (
+            predict_batch,
+            "RandomForestRegressor (HTML-Physics Sync)",
+            f"n_estimators=200, max_depth=6, min_samples_leaf={leaf_sz}",
+        )
+
+    rf_pure = PureRandomForestRegressor(
+        n_estimators=80,
+        max_depth=5,
+        min_samples_leaf=leaf_sz,
+        random_state=42,
+    )
+    rf_pure.fit(X_sub, y_sub)
+
+    def predict_batch_pure(rows_x: List[List[float]]) -> List[float]:
+        preds = rf_pure.predict(rows_x)
+        return [_clip_ml_pred(float(v), max_bound) for v in preds]
+
+    return (
+        predict_batch_pure,
+        "RandomForestRegressor-PurePy (HTML-Physics Sync)",
+        f"PurePy Bagging(n=80, max_depth=5, min_samples_leaf={leaf_sz})",
+    )
+
+
+def _build_hgb_model_fn(
+    X_sub: List[List[float]],
+    y_sub: List[float],
+    max_bound: float,
+    min_safe_samples: int = MIN_HGB_SAFE_SAMPLES,
+) -> Tuple[Optional[Callable[[List[List[float]]], List[float]]], str, str]:
+    n = len(X_sub)
+    if SklearnHistGradientBoostingRegressor is None or pd is None or np is None:
+        return (
+            None,
+            "HistGradientBoostingRegressor",
+            "scikit-learn HistGradientBoostingRegressor 미지원 환경 -> RF 폴백",
+        )
+    if n < min_safe_samples:
+        return (
+            None,
+            "HistGradientBoostingRegressor",
+            f"소표본 안전장치 적용 (샘플 {n}건 < 최소 {min_safe_samples}건 -> RF 폴백)",
+        )
+
+    # 소표본(6~19건) 구간에서는 과적합/발산·상수 예측(기본 min_samples_leaf=20) 방지를 위해 얕은 트리 + L2 정규화 적용
+    if n < 20:
+        max_iter = 60
+        learning_rate = 0.06
+        max_depth = 3
+        max_leaf_nodes = 7
+        min_samples_leaf = max(2, min(5, n // 3))
+        l2_reg = 2.0
+        max_bins = min(64, max(8, n * 2))
+        regime_note = f"소표본 안전 정규화(n={n}, depth=3, leaf={min_samples_leaf}, l2=2.0)"
+    else:
+        max_iter = 120
+        learning_rate = 0.06
+        max_depth = 4
+        max_leaf_nodes = 15
+        min_samples_leaf = max(3, min(10, n // 5))
+        l2_reg = 1.0
+        max_bins = min(128, max(16, n * 2))
+        regime_note = f"표준 정규화(n={n}, depth=4, leaf={min_samples_leaf}, l2=1.0)"
+
+    try:
+        X_df = pd.DataFrame(X_sub, columns=FEATURES).fillna(0.0)
+        y_ser = pd.Series(y_sub, dtype=float)
+        hgb = SklearnHistGradientBoostingRegressor(
+            max_iter=max_iter,
+            learning_rate=learning_rate,
+            max_depth=max_depth,
+            max_leaf_nodes=max_leaf_nodes,
+            min_samples_leaf=min_samples_leaf,
+            l2_regularization=l2_reg,
+            max_bins=max_bins,
+            early_stopping=False,
+            random_state=42,
+        )
+        hgb.fit(X_df, y_ser)
+
+        def predict_batch(rows_x: List[List[float]]) -> List[float]:
+            q_df = pd.DataFrame(rows_x, columns=FEATURES).fillna(0.0)
+            preds = hgb.predict(q_df)
+            return [_clip_ml_pred(float(v), max_bound) for v in preds]
+
+        return (
+            predict_batch,
+            "HistGradientBoostingRegressor (HTML-Physics Sync)",
+            regime_note,
+        )
+    except Exception as exc:
+        return (
+            None,
+            "HistGradientBoostingRegressor",
+            f"HGB 학습 예외({exc}) -> RF 폴백",
+        )
+
+
+def _compute_regression_metrics(y_true: List[float], y_pred: List[float]) -> Tuple[float, float, float]:
+    n = len(y_true)
+    if n == 0:
+        return 0.0, 0.0, 0.0
+    abs_sum = 0.0
+    sq_sum = 0.0
+    bias_sum = 0.0
+    for yt, yp in zip(y_true, y_pred):
+        err = round(float(yp), 3) - float(yt)
+        abs_sum += abs(err)
+        sq_sum += err * err
+        bias_sum += err
+    return round(abs_sum / n, 4), round(math.sqrt(sq_sum / n), 4), round(bias_sum / n, 4)
+
+
+def _rollout_timeline_predictions(
+    rows_ml: List[Dict[str, Any]],
+    train_rows: List[Dict[str, Any]],
+    train_target: List[Dict[str, Any]],
+    obs_target: List[Dict[str, Any]],
+    resolved_base_week: int,
+    predict_batch_fn: Callable[[List[List[float]]], List[float]],
+) -> Tuple[List[float], float, float, float, int]:
+    last_train = train_rows[-1]
+    history_y = [float(r["y_actual"]) for r in (train_target if train_target else train_rows)]
+    y_hats: List[float] = []
+    obs_y_true: List[float] = []
+    obs_y_pred: List[float] = []
+
+    def predict_one(feat_map: Dict[str, float]) -> float:
+        return float(predict_batch_fn([[feat_map[f] for f in FEATURES]])[0])
+
+    for r in rows_ml:
+        wk = int(r["week"])
+        if not r.get("has_harvest_potential", True) and r["y_actual"] is None:
+            y_hat = 0.0
+        elif wk <= resolved_base_week or not obs_target:
+            feat_map = {f: float(r.get(f, 0.0) or 0.0) for f in FEATURES}
+            y_hat = max(0.0, predict_one(feat_map))
+        else:
+            steps = wk - resolved_base_week
+            decay = math.exp(-0.25 * steps)
+            ma3 = sum(history_y[-3:]) / len(history_y[-3:]) if history_y else float(r["adj_kg_sim"])
+            feat_map = {f: float(r.get(f, 0.0) or 0.0) for f in FEATURES}
+            feat_map["ma_3week"] = ma3
+            for blend_col in ("dli_daily", "t_mean", "vpd_mean"):
+                feat_map[blend_col] = float(r[blend_col]) * (1.0 - 0.35 * decay) + float(last_train[blend_col]) * (0.35 * decay)
+            y_hat = max(0.0, predict_one(feat_map))
+            history_y.append(y_hat)
+
+        y_hat_round = round(y_hat, 3)
+        y_hats.append(y_hat_round)
+        if r["y_actual"] is not None:
+            obs_y_true.append(float(r["y_actual"]))
+            obs_y_pred.append(y_hat_round)
+
+    if obs_y_true:
+        mae, rmse, bias = _compute_regression_metrics(obs_y_true, obs_y_pred)
+        eval_cnt = len(obs_y_true)
+    else:
+        tr_x = [[float(tr_r.get(f, 0.0) or 0.0) for f in FEATURES] for tr_r in train_rows]
+        tr_y = [float(tr_r["y_actual"]) for tr_r in train_rows]
+        tr_pred = predict_batch_fn(tr_x)
+        mae, rmse, bias = _compute_regression_metrics(tr_y, tr_pred)
+        eval_cnt = len(train_rows)
+
+    return y_hats, mae, rmse, bias, eval_cnt
+
+
 def fit_and_predict_ml(
     rows_ml: List[Dict[str, Any]],
     base_week: Optional[int],
     min_weeks: int,
     extra_train_rows: Optional[List[Dict[str, Any]]] = None,
+    model_choice: str = DEFAULT_MODEL_CHOICE,
+    select_metric: str = DEFAULT_SELECT_METRIC,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """
-    실측 주차(+ 다중 폴더의 타 구역/타 시점 학습 데이터)로 RandomForestRegressor 학습 후
-    전체 작기(과거 적합 + 미래 순차 롤아웃) 예측 및 오차 지표 산출
+    실측 주차(+ 다중 폴더의 타 구역/타 시점 학습 데이터)로 RandomForestRegressor 및
+    HistGradientBoostingRegressor를 비교 학습한 뒤 검증 오차(MAE/RMSE) 또는 사용자 지정 기준으로
+    대표 모델을 선택하고 전체 작기(과거 적합 + 미래 순차 롤아웃) 예측 및 오차 지표를 산출한다.
     """
     obs_target = [r for r in rows_ml if r["y_actual"] is not None]
     extra_obs = [r for r in (extra_train_rows or []) if r.get("y_actual") is not None]
@@ -2901,79 +3129,149 @@ def fit_and_predict_ml(
             f"최소 {min_weeks}개 이상의 실측 데이터가 필요합니다 (--min-weeks 옵션으로 조정 가능)."
         )
 
-    def extract_matrix(items: List[Dict[str, Any]]) -> List[List[float]]:
-        return [[float(it.get(f, 0.0) or 0.0) for f in FEATURES] for it in items]
+    req_model = str(model_choice or DEFAULT_MODEL_CHOICE).strip().lower()
+    if req_model not in SUPPORTED_MODEL_CHOICES:
+        req_model = DEFAULT_MODEL_CHOICE
+    sel_metric = str(select_metric or DEFAULT_SELECT_METRIC).strip().lower()
+    if sel_metric not in SUPPORTED_SELECT_METRICS:
+        sel_metric = DEFAULT_SELECT_METRIC
 
-    X_train_list = extract_matrix(train_rows)
+    X_train_list = [[float(it.get(f, 0.0) or 0.0) for f in FEATURES] for it in train_rows]
     y_train_list = [float(r["y_actual"]) for r in train_rows]
+    n_train = len(train_rows)
+    max_y_train = max(y_train_list) if y_train_list else 0.0
+    max_pred_bound = max(max_y_train * 1.65, max_y_train + 1.5) if max_y_train > 0.0 else 10.0
 
-    use_sklearn = SklearnRandomForestRegressor is not None and pd is not None and np is not None
-    if use_sklearn:
-        X_train_df = pd.DataFrame(X_train_list, columns=FEATURES).fillna(0.0)
-        y_train_ser = pd.Series(y_train_list, dtype=float)
-        model = SklearnRandomForestRegressor(
-            n_estimators=200,
-            max_depth=6,
-            min_samples_leaf=2,
-            random_state=42,
-        )
-        model.fit(X_train_df, y_train_ser)
-        model_name = "RandomForestRegressor (HTML-Physics Sync)"
+    # 1) 두 모델 전체 학습셋 학습 + 소표본 안전장치 체크
+    rf_predict_fn, rf_name, rf_note = _build_rf_model_fn(X_train_list, y_train_list, max_pred_bound)
+    hgb_predict_fn, hgb_name, hgb_note = _build_hgb_model_fn(
+        X_train_list, y_train_list, max_pred_bound, min_safe_samples=MIN_HGB_SAFE_SAMPLES
+    )
 
-        def predict_row(feat_dict: Dict[str, float]) -> float:
-            x_df = pd.DataFrame([[feat_dict[f] for f in FEATURES]], columns=FEATURES).fillna(0.0)
-            return float(model.predict(x_df)[0])
+    # 2) 교차검증(K-Fold OOF) 오차 산출
+    cv_splits: List[Tuple[List[int], List[int]]] = []
+    if n_train >= 4:
+        k_folds = 3 if n_train < 10 else 5
+        cv_splits = _make_kfold_indices(n_train, k_folds, seed=42)
+
+    # RF 검증 오차
+    if cv_splits:
+        rf_oof_true: List[float] = []
+        rf_oof_pred: List[float] = []
+        for tr_idx, va_idx in cv_splits:
+            fold_fn, _, _ = _build_rf_model_fn(
+                [X_train_list[i] for i in tr_idx],
+                [y_train_list[i] for i in tr_idx],
+                max_pred_bound,
+            )
+            preds_va = fold_fn([X_train_list[i] for i in va_idx])
+            rf_oof_true.extend(y_train_list[i] for i in va_idx)
+            rf_oof_pred.extend(preds_va)
+        rf_cv_mae, rf_cv_rmse, _ = _compute_regression_metrics(rf_oof_true, rf_oof_pred)
+        rf_eval_method = f"{len(cv_splits)}-Fold CV"
     else:
-        model = PureRandomForestRegressor(
-            n_estimators=80,
-            max_depth=5,
-            min_samples_leaf=2,
-            random_state=42,
-        )
-        model.fit(X_train_list, y_train_list)
-        model_name = "RandomForestRegressor-PurePy (HTML-Physics Sync)"
+        rf_in_pred = rf_predict_fn(X_train_list)
+        rf_cv_mae, rf_cv_rmse, _ = _compute_regression_metrics(y_train_list, rf_in_pred)
+        rf_eval_method = "학습셋 적합(초소표본)"
 
-        def predict_row(feat_dict: Dict[str, float]) -> float:
-            return float(model.predict([[feat_dict[f] for f in FEATURES]])[0])
+    # RF 타임라인 롤아웃
+    rf_preds, rf_mae, rf_rmse, rf_bias, obs_eval_cnt = _rollout_timeline_predictions(
+        rows_ml, train_rows, train_target, obs_target, resolved_base_week, rf_predict_fn
+    )
 
-    # 전체 주차 예측 생성 (기준 주차 이전: 직접 피처 예측 / 이후: 물리 시뮬레이터 피처 + 이동평균 순차 롤아웃)
-    last_train = train_rows[-1]
-    history_y = [float(r["y_actual"]) for r in (train_target if train_target else train_rows)]
-    predictions: List[Dict[str, Any]] = []
+    # HGB 검증 오차 & 타임라인 롤아웃
+    hgb_preds: Optional[List[float]] = None
+    hgb_cv_mae: Optional[float] = None
+    hgb_cv_rmse: Optional[float] = None
+    hgb_mae: Optional[float] = None
+    hgb_rmse: Optional[float] = None
+    hgb_bias: Optional[float] = None
+    hgb_eval_method = "미실행(소표본·안전폴백)"
+    hgb_status = "fallback_skipped"
 
-    abs_err_sum = 0.0
-    sq_err_sum = 0.0
-    bias_sum = 0.0
-    obs_eval_cnt = 0
-
-    for r in rows_ml:
-        wk = int(r["week"])
-        if not r.get("has_harvest_potential", True) and r["y_actual"] is None:
-            y_hat = 0.0
-        elif wk <= resolved_base_week or not obs_target:
-            feat_map = {f: float(r.get(f, 0.0) or 0.0) for f in FEATURES}
-            y_hat = max(0.0, predict_row(feat_map))
+    if hgb_predict_fn is not None:
+        hgb_status = "trained"
+        if cv_splits:
+            hgb_oof_true: List[float] = []
+            hgb_oof_pred: List[float] = []
+            hgb_cv_ok = True
+            for tr_idx, va_idx in cv_splits:
+                fold_hgb_fn, _, _ = _build_hgb_model_fn(
+                    [X_train_list[i] for i in tr_idx],
+                    [y_train_list[i] for i in tr_idx],
+                    max_pred_bound,
+                    min_safe_samples=4,
+                )
+                if fold_hgb_fn is None:
+                    hgb_cv_ok = False
+                    break
+                preds_va = fold_hgb_fn([X_train_list[i] for i in va_idx])
+                hgb_oof_true.extend(y_train_list[i] for i in va_idx)
+                hgb_oof_pred.extend(preds_va)
+            if hgb_cv_ok and hgb_oof_true:
+                hgb_cv_mae, hgb_cv_rmse, _ = _compute_regression_metrics(hgb_oof_true, hgb_oof_pred)
+                hgb_eval_method = f"{len(cv_splits)}-Fold CV"
+            else:
+                hgb_in_pred = hgb_predict_fn(X_train_list)
+                hgb_cv_mae, hgb_cv_rmse, _ = _compute_regression_metrics(y_train_list, hgb_in_pred)
+                hgb_eval_method = "학습셋 적합(폴백)"
         else:
-            steps = wk - resolved_base_week
-            decay = math.exp(-0.25 * steps)
-            ma3 = sum(history_y[-3:]) / len(history_y[-3:]) if history_y else float(r["adj_kg_sim"])
-            feat_map = {f: float(r.get(f, 0.0) or 0.0) for f in FEATURES}
-            feat_map["ma_3week"] = ma3
-            # 단기 외삽 시 최근 관측 말단 기상과 중장기 시뮬레이터 기상을 부드럽게 블렌딩
-            for blend_col in ("dli_daily", "t_mean", "vpd_mean"):
-                feat_map[blend_col] = float(r[blend_col]) * (1.0 - 0.35 * decay) + float(last_train[blend_col]) * (0.35 * decay)
-            y_hat = max(0.0, predict_row(feat_map))
-            history_y.append(y_hat)
+            hgb_in_pred = hgb_predict_fn(X_train_list)
+            hgb_cv_mae, hgb_cv_rmse, _ = _compute_regression_metrics(y_train_list, hgb_in_pred)
+            hgb_eval_method = "학습셋 적합(초소표본)"
 
-        y_hat_round = round(y_hat, 3)
+        hgb_preds, hgb_mae, hgb_rmse, hgb_bias, _ = _rollout_timeline_predictions(
+            rows_ml, train_rows, train_target, obs_target, resolved_base_week, hgb_predict_fn
+        )
+
+    # 3) 대표 모델 선택 로직
+    if hgb_status != "trained" or hgb_preds is None or hgb_cv_mae is None or hgb_cv_rmse is None:
+        selected_key = "rf"
+        if req_model == "hgb":
+            selection_reason = f"HistGradientBoostingRegressor 요청되었으나 {hgb_note}"
+        else:
+            selection_reason = f"HistGradientBoostingRegressor 미적용 ({hgb_note}) -> RandomForestRegressor 자동 선택"
+    elif req_model == "rf":
+        selected_key = "rf"
+        score_v = rf_cv_mae if sel_metric == "mae" else rf_cv_rmse
+        selection_reason = f"사용자 지정 모델: RandomForestRegressor (검증 {sel_metric.upper()}={score_v:.4f} kg/㎡)"
+    elif req_model == "hgb":
+        selected_key = "hgb"
+        score_v = hgb_cv_mae if sel_metric == "mae" else hgb_cv_rmse
+        selection_reason = f"사용자 지정 모델: HistGradientBoostingRegressor (검증 {sel_metric.upper()}={score_v:.4f} kg/㎡)"
+    else:
+        rf_primary = rf_cv_mae if sel_metric == "mae" else rf_cv_rmse
+        hgb_primary = hgb_cv_mae if sel_metric == "mae" else hgb_cv_rmse
+        rf_secondary = rf_cv_rmse if sel_metric == "mae" else rf_cv_mae
+        hgb_secondary = hgb_cv_rmse if sel_metric == "mae" else hgb_cv_mae
+        if (hgb_primary, hgb_secondary) < (rf_primary, rf_secondary):
+            selected_key = "hgb"
+            selection_reason = (
+                f"검증 {sel_metric.upper()} 기준 자동 선택: HistGradientBoostingRegressor "
+                f"({hgb_primary:.4f} < RF {rf_primary:.4f} kg/㎡)"
+            )
+        else:
+            selected_key = "rf"
+            selection_reason = (
+                f"검증 {sel_metric.upper()} 기준 자동 선택: RandomForestRegressor "
+                f"({rf_primary:.4f} <= HGB {hgb_primary:.4f} kg/㎡)"
+            )
+
+    selected_preds = hgb_preds if (selected_key == "hgb" and hgb_preds is not None) else rf_preds
+    selected_name = hgb_name if selected_key == "hgb" else rf_name
+    selected_mae = hgb_mae if (selected_key == "hgb" and hgb_mae is not None) else rf_mae
+    selected_rmse = hgb_rmse if (selected_key == "hgb" and hgb_rmse is not None) else rf_rmse
+    selected_bias = hgb_bias if (selected_key == "hgb" and hgb_bias is not None) else rf_bias
+    selected_cv_mae = hgb_cv_mae if (selected_key == "hgb" and hgb_cv_mae is not None) else rf_cv_mae
+    selected_cv_rmse = hgb_cv_rmse if (selected_key == "hgb" and hgb_cv_rmse is not None) else rf_cv_rmse
+
+    predictions: List[Dict[str, Any]] = []
+    for idx, r in enumerate(rows_ml):
+        wk = int(r["week"])
+        y_hat_round = selected_preds[idx]
+        y_rf_round = rf_preds[idx]
+        y_hgb_round = hgb_preds[idx] if hgb_preds is not None else None
         y_act = r["y_actual"]
-        if y_act is not None:
-            err = y_hat_round - float(y_act)
-            abs_err_sum += abs(err)
-            sq_err_sum += err * err
-            bias_sum += err
-            obs_eval_cnt += 1
-
         tk_row = extract_time_keys(raw_date=r.get("date"), week_no=wk)
         predictions.append({
             "week": wk,
@@ -2986,6 +3284,8 @@ def fit_and_predict_ml(
             "y_pred": y_hat_round,
             "pred": y_hat_round,
             "yield": y_hat_round,
+            "y_pred_rf": y_rf_round,
+            "y_pred_hgb": y_hgb_round,
             "y_actual": round(float(y_act), 3) if y_act is not None else None,
             "orig_kg": round(float(r["orig_kg_sim"]), 3),
             "adj_kg": round(float(r["adj_kg_sim"]), 3),
@@ -2993,31 +3293,50 @@ def fit_and_predict_ml(
             "dyn_lag": round(float(r["dyn_lag"]), 1),
         })
 
-    # 대상 타임라인에 실측이 없는 미래 계획 예측인 경우 학습셋 오차 지표로 폴백
-    if obs_eval_cnt > 0:
-        mae = round(abs_err_sum / obs_eval_cnt, 4)
-        rmse = round(math.sqrt(sq_err_sum / obs_eval_cnt), 4)
-        bias = round(bias_sum / obs_eval_cnt, 4)
-    else:
-        tr_abs, tr_sq, tr_bias = 0.0, 0.0, 0.0
-        for tr_r in train_rows:
-            tr_pred = max(0.0, predict_row({f: float(tr_r.get(f, 0.0) or 0.0) for f in FEATURES}))
-            tr_err = round(tr_pred, 3) - float(tr_r["y_actual"])
-            tr_abs += abs(tr_err)
-            tr_sq += tr_err * tr_err
-            tr_bias += tr_err
-        mae = round(tr_abs / len(train_rows), 4)
-        rmse = round(math.sqrt(tr_sq / len(train_rows)), 4)
-        bias = round(tr_bias / len(train_rows), 4)
+    model_comparison = {
+        "rf": {
+            "key": "rf",
+            "name": rf_name,
+            "status": "trained",
+            "selected": selected_key == "rf",
+            "cv_mae": rf_cv_mae,
+            "cv_rmse": rf_cv_rmse,
+            "mae": rf_mae,
+            "rmse": rf_rmse,
+            "bias": rf_bias,
+            "eval_method": rf_eval_method,
+            "note": rf_note,
+        },
+        "hgb": {
+            "key": "hgb",
+            "name": hgb_name,
+            "status": hgb_status,
+            "selected": selected_key == "hgb",
+            "cv_mae": hgb_cv_mae,
+            "cv_rmse": hgb_cv_rmse,
+            "mae": hgb_mae,
+            "rmse": hgb_rmse,
+            "bias": hgb_bias,
+            "eval_method": hgb_eval_method,
+            "note": hgb_note,
+        },
+    }
 
     metrics = {
-        "model_name": model_name,
+        "model_name": selected_name,
+        "model_key": selected_key,
+        "requested_model": req_model,
+        "selection_metric": sel_metric,
+        "selection_reason": selection_reason,
         "base_week": resolved_base_week,
-        "matched_obs_weeks": obs_eval_cnt if obs_eval_cnt > 0 else len(train_rows),
-        "train_samples": len(train_rows),
-        "mae": mae,
-        "rmse": rmse,
-        "bias": bias,
+        "matched_obs_weeks": obs_eval_cnt,
+        "train_samples": n_train,
+        "mae": selected_mae,
+        "rmse": selected_rmse,
+        "bias": selected_bias,
+        "cv_mae": selected_cv_mae,
+        "cv_rmse": selected_cv_rmse,
+        "model_comparison": model_comparison,
     }
     return predictions, metrics
 
@@ -3135,6 +3454,8 @@ def inspect_data_snapshot(
     min_weeks: int = 4,
     zone_id: Optional[str] = None,
     base_week: Optional[int] = None,
+    model_choice: str = DEFAULT_MODEL_CHOICE,
+    select_metric: str = DEFAULT_SELECT_METRIC,
     dir_scan: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
@@ -3247,11 +3568,16 @@ def inspect_data_snapshot(
         json.dumps(data_fp_payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
     ).hexdigest()
 
+    norm_model = str(model_choice or DEFAULT_MODEL_CHOICE).strip().lower()
+    norm_metric = str(select_metric or DEFAULT_SELECT_METRIC).strip().lower()
+
     full_fp_payload = {
         **data_fp_payload,
         "min_weeks": int(min_weeks),
         "zone_id": str(zone_id or "").strip(),
         "base_week": int(base_week) if base_week else 0,
+        "model_choice": norm_model,
+        "select_metric": norm_metric,
     }
     fingerprint = hashlib.sha256(
         json.dumps(full_fp_payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
@@ -3276,6 +3602,8 @@ def inspect_data_snapshot(
         "min_weeks": int(min_weeks),
         "zone_id": str(zone_id or "").strip() or None,
         "base_week": int(base_week) if base_week else None,
+        "model_choice": norm_model,
+        "select_metric": norm_metric,
     }
 
 
@@ -3504,16 +3832,22 @@ def record_train_run_in_state(
     train_samples = 0
     mae_v = None
     rmse_v = None
+    model_v = None
+    model_key_v = None
     if isinstance(payload, dict):
         train_samples = int(payload.get("train_samples") or payload.get("matched_obs_weeks") or 0)
         mae_v = payload.get("mae")
         rmse_v = payload.get("rmse")
+        model_v = payload.get("model")
+        model_key_v = payload.get("model_key")
 
     entry = {
         "timestamp": now_str,
         "mode": mode_label,
         "status": status,
         "trigger_reason": trigger_reason,
+        "model": str(model_v or "-"),
+        "model_key": str(model_key_v or "-"),
         "file_count": int(snapshot.get("file_count") or 0),
         "valid_obs_rows": int(snapshot.get("valid_obs_rows") or 0),
         "train_samples": train_samples,
@@ -3531,6 +3865,8 @@ def record_train_run_in_state(
             "last_trained_at": now_str,
             "last_mode": mode_label,
             "last_trigger_reason": trigger_reason,
+            "last_model": str(model_v or "-"),
+            "last_model_key": str(model_key_v or "-"),
             "last_fingerprint": str(snapshot.get("fingerprint") or ""),
             "last_data_fingerprint": str(snapshot.get("data_fingerprint") or ""),
             "last_valid_obs_rows": int(snapshot.get("valid_obs_rows") or 0),
@@ -3592,6 +3928,8 @@ def run_pipeline(
     auto_train: bool = False,
     min_new_obs: int = 1,
     state_file: Optional[str] = None,
+    model_choice: str = DEFAULT_MODEL_CHOICE,
+    select_metric: str = DEFAULT_SELECT_METRIC,
 ) -> Dict[str, Any]:
     plan_data: Optional[Dict[str, Any]] = None
     extra_train_rows: List[Dict[str, Any]] = []
@@ -3669,6 +4007,8 @@ def run_pipeline(
         min_weeks=min_weeks,
         zone_id=zone_id,
         base_week=base_week,
+        model_choice=model_choice,
+        select_metric=select_metric,
         dir_scan=dir_scan,
     )
     resolved_state_path = Path(state_file or DEFAULT_TRAIN_STATE_FILE)
@@ -3939,6 +4279,8 @@ def run_pipeline(
         base_week=base_week,
         min_weeks=min_weeks,
         extra_train_rows=extra_train_rows,
+        model_choice=model_choice,
+        select_metric=select_metric,
     )
 
     matching_summary: Dict[str, Any] = {
@@ -3981,10 +4323,26 @@ def run_pipeline(
         f"| 타 구역/기간 추가 학습={len(extra_train_rows)}건"
     )
     print(f"[입력 변수 순서] 피처 {len(FEATURES)}개: {', '.join(FEATURES)} -> 타깃: {TARGET}")
+    comp = metrics["model_comparison"]
+    rf_c, hgb_c = comp["rf"], comp["hgb"]
+    hgb_cv_str = (
+        f"CV_MAE={hgb_c['cv_mae']:.4f}, CV_RMSE={hgb_c['cv_rmse']:.4f}"
+        if hgb_c["status"] == "trained" and hgb_c["cv_mae"] is not None
+        else f"미적용({hgb_c['note']})"
+    )
+    print(
+        f"[모델 비교] RF(CV_MAE={rf_c['cv_mae']:.4f}, CV_RMSE={rf_c['cv_rmse']:.4f}) vs "
+        f"HGB({hgb_cv_str}) -> 선택: {metrics['model_name']} | {metrics['selection_reason']}"
+    )
 
     payload = {
         "zone": resolved_zone,
         "model": metrics["model_name"],
+        "model_key": metrics["model_key"],
+        "requested_model": metrics["requested_model"],
+        "selection_metric": metrics["selection_metric"],
+        "selection_reason": metrics["selection_reason"],
+        "model_comparison": metrics["model_comparison"],
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "base_week": metrics["base_week"],
         "matched_obs_weeks": metrics["matched_obs_weeks"],
@@ -3993,6 +4351,8 @@ def run_pipeline(
         "mae": metrics["mae"],
         "rmse": metrics["rmse"],
         "bias": metrics["bias"],
+        "cv_mae": metrics["cv_mae"],
+        "cv_rmse": metrics["cv_rmse"],
         "source": source_kind,
         "features": FEATURES,
         "matching_summary": matching_summary,
@@ -4078,6 +4438,18 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--zone", default=None, help="출력 JSON에 기록할 구역/품종 라벨")
     parser.add_argument("--base-week", type=int, default=None, help="학습 기준 마지막 주차 (미지정 시 실측 마지막 주차 자동 사용)")
     parser.add_argument("--min-weeks", type=int, default=4, help="학습에 필요한 최소 실측 샘플 수 (기본: 4)")
+    parser.add_argument(
+        "--model",
+        choices=list(SUPPORTED_MODEL_CHOICES),
+        default=DEFAULT_MODEL_CHOICE,
+        help="대표 예측 모델 선택 (auto: RF vs HGB 검증 오차 비교 후 자동 선택, rf: RandomForest, hgb: HistGradientBoosting)",
+    )
+    parser.add_argument(
+        "--select-metric",
+        choices=list(SUPPORTED_SELECT_METRICS),
+        default=DEFAULT_SELECT_METRIC,
+        help="auto 모델 선택 기준 검증 지표 (mae 또는 rmse, 기본: mae)",
+    )
     parser.add_argument("--auto", action="store_true", help="누적 데이터 증가·조건 충족 시에만 자동 재학습 실행 (중복 학습 방지)")
     parser.add_argument("--min-new-obs", type=int, default=1, help="--auto 실행에 필요한 최소 신규 실측 증가 건수 (기본: 1)")
     parser.add_argument("--state-file", default=None, help=f"학습 체크포인트 JSON 저장 경로 (기본: {DEFAULT_TRAIN_STATE_FILE})")
@@ -4119,6 +4491,8 @@ def main() -> None:
         auto_train=args.auto,
         min_new_obs=args.min_new_obs,
         state_file=args.state_file,
+        model_choice=args.model,
+        select_metric=args.select_metric,
     )
 
     if result.get("skipped"):
