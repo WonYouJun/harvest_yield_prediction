@@ -560,12 +560,94 @@ svg{width:100%;height:auto;max-width:100%;display:block}
   font-weight:700;
   color:#1E3A8A;
 }
+.env-chart-actions{
+  display:flex;
+  align-items:center;
+  gap:6px;
+  flex-wrap:wrap;
+}
+.env-expand-btn{
+  border:1px solid #BFDBFE;
+  background:#EFF6FF;
+  color:#1D4ED8;
+  border-radius:7px;
+  padding:4px 9px;
+  font-size:11px;
+  font-weight:700;
+  cursor:pointer;
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  line-height:1.2;
+}
+.env-expand-btn:hover{
+  background:#DBEAFE;
+  border-color:#93C5FD;
+}
 .env-chart-svg-wrap{
   position:relative;
   background:#FFFFFF;
   border:1px solid #E2E8F0;
   border-radius:8px;
   padding:4px 4px 2px;
+  overflow:visible;
+  cursor:zoom-in;
+}
+.env-chart-modal{
+  position:fixed;
+  inset:0;
+  z-index:999;
+  background:rgba(15,23,42,0.56);
+  backdrop-filter:blur(2px);
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  padding:18px;
+}
+.env-chart-modal[hidden]{display:none}
+.env-chart-modal-card{
+  width:min(1020px, 95vw);
+  max-height:92vh;
+  background:#FFFFFF;
+  border:1px solid #CBD5E1;
+  border-radius:14px;
+  box-shadow:0 24px 52px rgba(15,23,42,0.28);
+  padding:16px 18px;
+  display:flex;
+  flex-direction:column;
+  gap:12px;
+  overflow:auto;
+}
+.env-chart-modal-head{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  flex-wrap:wrap;
+  padding-bottom:8px;
+  border-bottom:1px solid #E2E8F0;
+}
+.env-chart-modal-close{
+  border:1px solid #CBD5E1;
+  background:#F8FAFC;
+  color:#334155;
+  border-radius:8px;
+  padding:5px 11px;
+  font-size:12px;
+  font-weight:700;
+  cursor:pointer;
+}
+.env-chart-modal-close:hover{
+  background:#E2E8F0;
+  color:#0F172A;
+}
+.env-chart-modal-svg-wrap{
+  position:relative;
+  background:#FFFFFF;
+  border:1px solid #E2E8F0;
+  border-radius:10px;
+  padding:10px 10px 8px;
+  min-height:430px;
   overflow:visible;
 }
 .env-chart-tooltip{
@@ -934,13 +1016,16 @@ footer{text-align:center;padding:24px 16px;color:#64748B;font-size:12px}
 
         <div class="env-chart-box" id="envChartBox">
           <div class="env-chart-head">
-            <span class="env-chart-title" id="envChartTitle">월별 실내 환경 시계열 추이</span>
-            <div class="seg-group" role="group" aria-label="월별 실내 환경 그래프 보기 전환">
-              <button type="button" class="seg-btn active" data-env-chart-mode="tempRhCo2">온도 · 습도 · CO₂</button>
-              <button type="button" class="seg-btn" data-env-chart-mode="t24VpdKt">T24 · VPD · K_total</button>
+            <span class="env-chart-title" id="envChartTitle">월별 실내 환경 추이</span>
+            <div class="env-chart-actions">
+              <div class="seg-group" role="group" aria-label="월별 실내 환경 그래프 보기 전환">
+                <button type="button" class="seg-btn active" data-env-chart-mode="tempRhCo2">온도 · 습도 · CO₂</button>
+                <button type="button" class="seg-btn" data-env-chart-mode="t24VpdKt">T24 · VPD · K_total</button>
+              </div>
+              <button type="button" id="openEnvChartModalBtn" class="env-expand-btn" title="그래프 크게 보기">🔍 확대 보기</button>
             </div>
           </div>
-          <div class="env-chart-svg-wrap" id="envChartWrap">
+          <div class="env-chart-svg-wrap" id="envChartWrap" title="클릭하여 그래프 크게 보기">
             <div id="envChartSvgHost"></div>
             <div id="envChartTooltip" class="env-chart-tooltip" hidden></div>
           </div>
@@ -1193,6 +1278,25 @@ footer{text-align:center;padding:24px 16px;color:#64748B;font-size:12px}
     </div>
   </div>
 </main>
+
+<div id="envChartModal" class="env-chart-modal" hidden role="dialog" aria-modal="true" aria-labelledby="envChartModalTitle">
+  <div class="env-chart-modal-card">
+    <div class="env-chart-modal-head">
+      <span id="envChartModalTitle" class="env-chart-title" style="font-size:15px">월별 실내 환경 추이</span>
+      <div class="env-chart-actions">
+        <div class="seg-group" role="group" aria-label="확대 그래프 보기 전환">
+          <button type="button" class="seg-btn active" data-env-chart-mode="tempRhCo2">온도 · 습도 · CO₂</button>
+          <button type="button" class="seg-btn" data-env-chart-mode="t24VpdKt">T24 · VPD · K_total</button>
+        </div>
+        <button type="button" id="closeEnvChartModalBtn" class="env-chart-modal-close">✕ 닫기</button>
+      </div>
+    </div>
+    <div class="env-chart-modal-svg-wrap" id="envChartModalWrap">
+      <div id="envChartModalSvgHost"></div>
+      <div id="envChartModalTooltip" class="env-chart-tooltip" hidden></div>
+    </div>
+  </div>
+</div>
 
 <footer>온실환경연구실 · LMH-Tomato-Planner v3.0 · 4대 기후 시나리오 · 동적 T24 성숙일수 · Source-Sink · 실측 역산 캘리브레이션 시뮬레이터 (순수 오프라인 단일 HTML)</footer>
 
@@ -2455,29 +2559,237 @@ function getMonthLiveDliForChart(monthIdx){
 
 let envChartPointsCache = [];
 
+function buildEnvChartSvgMarkup(pts, mode, opts){
+  const {
+    svgId = "envChartSvg",
+    guideId = "envChartGuide",
+    w = 640,
+    h = 236,
+    padL = 42,
+    padR = 54,
+    padT = 30,
+    padB = 34,
+    large = false
+  } = opts || {};
+
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+  const n = pts.length;
+  const xPos = idx => n === 1 ? padL + plotW / 2 : padL + (idx / (n - 1)) * plotW;
+
+  const tempVals = mode === "tempRhCo2"
+    ? pts.flatMap(p => [p.tDay, p.t24, p.tNight])
+    : pts.map(p => p.t24);
+  const tMinRaw = Math.min(...tempVals);
+  const tMaxRaw = Math.max(...tempVals);
+  const tMin = Math.floor((tMinRaw - 1.5) / 2) * 2;
+  const tMax = Math.max(tMin + 8, Math.ceil((tMaxRaw + 1.5) / 2) * 2);
+  const yTemp = v => padT + plotH - ((Math.min(tMax, Math.max(tMin, v)) - tMin) / (tMax - tMin)) * plotH;
+
+  let gridSvg = "";
+  const gridSteps = large ? 5 : 4;
+  const axisFontSize = large ? 11.5 : 10;
+  const rightFontSize = large ? 11 : 9.5;
+  const headAxisFontSize = large ? 11 : 9;
+  const legFontSize = large ? 12 : 10;
+  const legY = large ? 16 : 12;
+  const legTxtY = large ? 20 : 15;
+  const strokeMain = large ? 3.2 : 2.8;
+  const strokeSub = large ? 2.4 : 2;
+  const rMain = large ? 4.8 : 3.4;
+  const rSub = large ? 3.8 : 2.7;
+
+  for(let g = 0; g <= gridSteps; g++){
+    const frac = g / gridSteps;
+    const yy = padT + plotH - frac * plotH;
+    const tTick = tMin + frac * (tMax - tMin);
+    gridSvg += `<line x1="${padL}" y1="${yy.toFixed(1)}" x2="${w - padR}" y2="${yy.toFixed(1)}" stroke="#E2E8F0" stroke-width="1"/>`;
+    gridSvg += `<text x="${padL - 7}" y="${(yy + 4).toFixed(1)}" font-size="${axisFontSize}" fill="#475569" text-anchor="end">${tTick.toFixed(0)}°</text>`;
+  }
+
+  let rightAxisSvg = "";
+  let legendSvg = "";
+  let linesSvg = "";
+  let dotsSvg = "";
+
+  if(mode === "tempRhCo2"){
+    const yRh = v => padT + plotH - ((Math.min(100, Math.max(40, v)) - 40) / 60) * plotH;
+    const yCo2 = v => padT + plotH - ((Math.min(1200, Math.max(300, v)) - 300) / 900) * plotH;
+
+    (large ? [0, 0.25, 0.5, 0.75, 1] : [0, 0.5, 1]).forEach(frac => {
+      const yy = padT + plotH - frac * plotH;
+      const rhTick = 40 + frac * 60;
+      const co2Tick = 300 + frac * 900;
+      rightAxisSvg += `<text x="${w - padR + 6}" y="${(yy + 4).toFixed(1)}" font-size="${rightFontSize}" fill="#0D9488" font-weight="700" text-anchor="start">${rhTick.toFixed(0)}%</text>`;
+      rightAxisSvg += `<text x="${w - 5}" y="${(yy + 4).toFixed(1)}" font-size="${rightFontSize}" fill="#7C3AED" font-weight="700" text-anchor="end">${co2Tick.toFixed(0)}</text>`;
+    });
+    rightAxisSvg += `<text x="${w - padR + 6}" y="${padT - 12}" font-size="${headAxisFontSize}" fill="#0D9488" font-weight="700">RH</text>`;
+    rightAxisSvg += `<text x="${w - 5}" y="${padT - 12}" font-size="${headAxisFontSize}" fill="#7C3AED" font-weight="700" text-anchor="end">CO₂</text>`;
+
+    const mkPts = fn => pts.map((p, i) => `${xPos(i).toFixed(1)},${fn(p).toFixed(1)}`).join(" ");
+    linesSvg += `<polyline fill="none" stroke="#F97316" stroke-width="${strokeSub}" points="${mkPts(p => yTemp(p.tDay))}"/>`;
+    linesSvg += `<polyline fill="none" stroke="#DC2626" stroke-width="${strokeMain}" points="${mkPts(p => yTemp(p.t24))}"/>`;
+    linesSvg += `<polyline fill="none" stroke="#2563EB" stroke-width="${strokeSub}" stroke-dasharray="5 3" points="${mkPts(p => yTemp(p.tNight))}"/>`;
+    linesSvg += `<polyline fill="none" stroke="#0D9488" stroke-width="${strokeSub}" points="${mkPts(p => yRh(p.rh))}"/>`;
+    linesSvg += `<polyline fill="none" stroke="#7C3AED" stroke-width="${strokeSub}" stroke-dasharray="4 3" points="${mkPts(p => yCo2(p.co2))}"/>`;
+
+    pts.forEach((p, i) => {
+      const cx = xPos(i).toFixed(1);
+      dotsSvg += `<circle cx="${cx}" cy="${yTemp(p.tDay).toFixed(1)}" r="${rSub}" fill="#F97316" stroke="#fff" stroke-width="1.1"/>`;
+      dotsSvg += `<circle cx="${cx}" cy="${yTemp(p.t24).toFixed(1)}" r="${rMain}" fill="#DC2626" stroke="#fff" stroke-width="1.2"/>`;
+      dotsSvg += `<circle cx="${cx}" cy="${yTemp(p.tNight).toFixed(1)}" r="${rSub}" fill="#2563EB" stroke="#fff" stroke-width="1.1"/>`;
+      dotsSvg += `<circle cx="${cx}" cy="${yRh(p.rh).toFixed(1)}" r="${rSub}" fill="#0D9488" stroke="#fff" stroke-width="1.1"/>`;
+      dotsSvg += `<circle cx="${cx}" cy="${yCo2(p.co2).toFixed(1)}" r="${rSub}" fill="#7C3AED" stroke="#fff" stroke-width="1.1"/>`;
+    });
+
+    const gap1 = large ? 62 : 46;
+    const gap2 = large ? 118 : 90;
+    const gap3 = large ? 176 : 136;
+    const gap4 = large ? 302 : 235;
+    legendSvg = `
+      <g font-size="${legFontSize}" font-weight="700">
+        <line x1="${padL}" y1="${legY}" x2="${padL+16}" y2="${legY}" stroke="#F97316" stroke-width="2.4"/><text x="${padL+20}" y="${legTxtY}" fill="#C2410C">주간</text>
+        <line x1="${padL+gap1}" y1="${legY}" x2="${padL+gap1+16}" y2="${legY}" stroke="#DC2626" stroke-width="3"/><text x="${padL+gap1+20}" y="${legTxtY}" fill="#B91C1C">T24</text>
+        <line x1="${padL+gap2}" y1="${legY}" x2="${padL+gap2+16}" y2="${legY}" stroke="#2563EB" stroke-width="2.4" stroke-dasharray="4 2"/><text x="${padL+gap2+20}" y="${legTxtY}" fill="#1D4ED8">야간</text>
+        <line x1="${padL+gap3}" y1="${legY}" x2="${padL+gap3+16}" y2="${legY}" stroke="#0D9488" stroke-width="2.4"/><text x="${padL+gap3+20}" y="${legTxtY}" fill="#0F766E">습도(40~100%)</text>
+        <line x1="${padL+gap4}" y1="${legY}" x2="${padL+gap4+16}" y2="${legY}" stroke="#7C3AED" stroke-width="2.4" stroke-dasharray="4 2"/><text x="${padL+gap4+20}" y="${legTxtY}" fill="#6D28D9">CO₂(300~1200ppm)</text>
+      </g>`;
+  } else {
+    const vpdMax = Math.max(2.0, Math.ceil(Math.max(...pts.map(p => p.vpd)) * 2) / 2);
+    const yVpd = v => padT + plotH - (Math.min(vpdMax, Math.max(0, v)) / vpdMax) * plotH;
+    const ktMin = 0.35, ktMax = 1.20;
+    const yKt = v => padT + plotH - ((Math.min(ktMax, Math.max(ktMin, v)) - ktMin) / (ktMax - ktMin)) * plotH;
+
+    const vBandTop = yVpd(Math.min(vpdMax, 1.15));
+    const vBandBot = yVpd(0.75);
+    gridSvg += `<rect x="${padL}" y="${vBandTop.toFixed(1)}" width="${plotW}" height="${Math.max(0, vBandBot - vBandTop).toFixed(1)}" fill="rgba(13,148,136,0.08)"/>`;
+
+    (large ? [0, 0.25, 0.5, 0.75, 1] : [0, 0.5, 1]).forEach(frac => {
+      const yy = padT + plotH - frac * plotH;
+      const vTick = frac * vpdMax;
+      const kTick = ktMin + frac * (ktMax - ktMin);
+      rightAxisSvg += `<text x="${w - padR + 6}" y="${(yy + 4).toFixed(1)}" font-size="${rightFontSize}" fill="#0D9488" font-weight="700" text-anchor="start">${vTick.toFixed(1)}</text>`;
+      rightAxisSvg += `<text x="${w - 5}" y="${(yy + 4).toFixed(1)}" font-size="${rightFontSize}" fill="#2563EB" font-weight="700" text-anchor="end">${kTick.toFixed(2)}</text>`;
+    });
+    rightAxisSvg += `<text x="${w - padR + 6}" y="${padT - 12}" font-size="${headAxisFontSize}" fill="#0D9488" font-weight="700">VPD</text>`;
+    rightAxisSvg += `<text x="${w - 5}" y="${padT - 12}" font-size="${headAxisFontSize}" fill="#2563EB" font-weight="700" text-anchor="end">K_tot</text>`;
+
+    const mkPts = fn => pts.map((p, i) => `${xPos(i).toFixed(1)},${fn(p).toFixed(1)}`).join(" ");
+    linesSvg += `<polyline fill="none" stroke="#DC2626" stroke-width="${large ? 3 : 2.6}" points="${mkPts(p => yTemp(p.t24))}"/>`;
+    linesSvg += `<polyline fill="none" stroke="#0D9488" stroke-width="${large ? 2.7 : 2.2}" points="${mkPts(p => yVpd(p.vpd))}"/>`;
+    linesSvg += `<polyline fill="none" stroke="#2563EB" stroke-width="${large ? 2.8 : 2.4}" stroke-dasharray="5 3" points="${mkPts(p => yKt(p.ktotal))}"/>`;
+
+    pts.forEach((p, i) => {
+      const cx = xPos(i).toFixed(1);
+      dotsSvg += `<circle cx="${cx}" cy="${yTemp(p.t24).toFixed(1)}" r="${rMain}" fill="#DC2626" stroke="#fff" stroke-width="1.2"/>`;
+      dotsSvg += `<circle cx="${cx}" cy="${yVpd(p.vpd).toFixed(1)}" r="${large ? 4.3 : 3.2}" fill="#0D9488" stroke="#fff" stroke-width="1.2"/>`;
+      dotsSvg += `<circle cx="${cx}" cy="${yKt(p.ktotal).toFixed(1)}" r="${large ? 4.5 : 3.3}" fill="#2563EB" stroke="#fff" stroke-width="1.2"/>`;
+    });
+
+    const gapB1 = large ? 96 : 76;
+    const gapB2 = large ? 295 : 235;
+    legendSvg = `
+      <g font-size="${legFontSize}" font-weight="700">
+        <line x1="${padL}" y1="${legY}" x2="${padL+16}" y2="${legY}" stroke="#DC2626" stroke-width="2.8"/><text x="${padL+20}" y="${legTxtY}" fill="#B91C1C">T24 (℃)</text>
+        <line x1="${padL+gapB1}" y1="${legY}" x2="${padL+gapB1+16}" y2="${legY}" stroke="#0D9488" stroke-width="2.6"/><text x="${padL+gapB1+20}" y="${legTxtY}" fill="#0F766E">VPD (kPa · 연청색 최적대)</text>
+        <line x1="${padL+gapB2}" y1="${legY}" x2="${padL+gapB2+16}" y2="${legY}" stroke="#2563EB" stroke-width="2.6" stroke-dasharray="4 2"/><text x="${padL+gapB2+20}" y="${legTxtY}" fill="#1D4ED8">종합 K_total (0.35~1.20)</text>
+      </g>`;
+  }
+
+  let xLabelsSvg = "";
+  let hitZonesSvg = "";
+  const slotW = n === 1 ? plotW : (plotW / (n - 1));
+  const xLabelFont = large ? 12 : 10.5;
+  const stageFont = large ? 10 : 8.5;
+  const xLabelY = large ? (h - 20) : (h - 14);
+  const stageY = large ? (h - 5) : (h - 3);
+  pts.forEach((p, i) => {
+    const cx = xPos(i);
+    if(large || n <= 13 || i % 2 === 0 || i === n - 1){
+      xLabelsSvg += `<text x="${cx.toFixed(1)}" y="${xLabelY}" font-size="${xLabelFont}" fill="#334155" font-weight="700" text-anchor="middle">${escHtml(p.label)}</text>`;
+    }
+    if(active.envPreset === "fasd9s9p" && p.stageLabel){
+      const shortSt = p.stageLabel.split(" ")[0];
+      xLabelsSvg += `<text x="${cx.toFixed(1)}" y="${stageY}" font-size="${stageFont}" fill="#2563EB" font-weight="700" text-anchor="middle">${escHtml(shortSt)}</text>`;
+    }
+    const rx = Math.max(padL, cx - slotW / 2);
+    const rw = Math.min(w - padR, cx + slotW / 2) - rx;
+    hitZonesSvg += `<rect class="env-hover-hit" data-env-pt-idx="${i}" x="${rx.toFixed(1)}" y="${padT}" width="${Math.max(12, rw).toFixed(1)}" height="${plotH}" fill="transparent" style="cursor:crosshair"/>`;
+  });
+
+  return `
+    <svg id="${svgId}" viewBox="0 0 ${w} ${h}" role="img" aria-label="월별 실내 환경 시계열 꺾은선 그래프">
+      ${legendSvg}
+      <text x="${padL - 7}" y="${padT - 12}" font-size="${headAxisFontSize}" fill="#475569" font-weight="700" text-anchor="end">℃</text>
+      ${gridSvg}
+      ${rightAxisSvg}
+      <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="#CBD5E1"/>
+      <line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="#CBD5E1"/>
+      <line id="${guideId}" x1="0" y1="${padT}" x2="0" y2="${padT + plotH}" stroke="#2563EB" stroke-width="1.3" stroke-dasharray="3 3" opacity="0"/>
+      ${linesSvg}
+      ${dotsSvg}
+      ${xLabelsSvg}
+      ${hitZonesSvg}
+    </svg>`;
+}
+
+function renderEnvChartModal(){
+  const host = $("envChartModalSvgHost");
+  const ttEl = $("envChartModalTooltip");
+  if(!host) return;
+  if(ttEl) ttEl.hidden = true;
+  if(!envChartPointsCache.length){
+    host.innerHTML = `<div style="padding:48px;text-align:center;color:#64748B;font-size:13px">작기 날짜 범위 내 표시할 활성 월이 없습니다.</div>`;
+    return;
+  }
+  const mode = active.envChartMode || "tempRhCo2";
+  const cfg = { svgId: "envChartModalSvg", guideId: "envChartModalGuide", w: 980, h: 440, padL: 56, padR: 72, padT: 44, padB: 46, large: true };
+  host.innerHTML = buildEnvChartSvgMarkup(envChartPointsCache, mode, cfg);
+  bindEnvChartTooltipEvents({
+    svgId: "envChartModalSvg",
+    wrapId: "envChartModalWrap",
+    tooltipId: "envChartModalTooltip",
+    guideId: "envChartModalGuide",
+    w: cfg.w,
+    padL: cfg.padL,
+    padR: cfg.padR
+  });
+}
+
+function openEnvChartModal(){
+  const modal = $("envChartModal");
+  if(!modal) return;
+  modal.hidden = false;
+  renderEnvChartModal();
+}
+
+function closeEnvChartModal(){
+  const modal = $("envChartModal");
+  if(!modal) return;
+  modal.hidden = true;
+  const ttEl = $("envChartModalTooltip");
+  if(ttEl) ttEl.hidden = true;
+}
+
 function renderEnvChart(){
   const host = $("envChartSvgHost");
   const titleEl = $("envChartTitle");
   const ttEl = $("envChartTooltip");
   if(!host) return;
   if(ttEl) ttEl.hidden = true;
+  if(titleEl) titleEl.textContent = "월별 실내 환경 추이";
 
   const startStr = ($("start") && $("start").value) || active.start;
   const endStr = ($("harvestEnd") && $("harvestEnd").value) || active.harvestEnd;
   const timeline = getActiveCropMonthsTimeline(startStr, endStr);
   if(!timeline.length){
+    envChartPointsCache = [];
     host.innerHTML = `<div style="padding:18px;text-align:center;color:#64748B;font-size:11.5px">작기 날짜 범위 내 표시할 활성 월이 없습니다.</div>`;
+    if($("envChartModal") && !$("envChartModal").hidden) renderEnvChartModal();
     return;
   }
 
   const mode = active.envChartMode || "tempRhCo2";
-  if(titleEl){
-    const firstL = timeline[0].label;
-    const lastL = timeline[timeline.length - 1].label;
-    const presetTag = active.envPreset === "fasd9s9p" ? " · 9S-9P 자동매핑" : "";
-    titleEl.textContent = `월별 실내 환경 추이 (${firstL}~${lastL} · ${timeline.length}개월${presetTag})`;
-  }
-
   const pts = timeline.map(item => {
     const row = envMonths[item.monthIdx] || makeEnvRow(22, 4.5, 70, 700);
     const t24 = Number.isFinite(row.temp) ? row.temp : 22;
@@ -2508,158 +2820,37 @@ function renderEnvChart(){
   });
   envChartPointsCache = pts;
 
-  const w = 640, h = 236, padL = 42, padR = 54, padT = 30, padB = 34;
-  const plotW = w - padL - padR;
-  const plotH = h - padT - padB;
-  const n = pts.length;
-  const xPos = idx => n === 1 ? padL + plotW / 2 : padL + (idx / (n - 1)) * plotW;
-
-  // 좌측 온도 스케일 (모드 A·B 공통)
-  const tempVals = mode === "tempRhCo2"
-    ? pts.flatMap(p => [p.tDay, p.t24, p.tNight])
-    : pts.map(p => p.t24);
-  const tMinRaw = Math.min(...tempVals);
-  const tMaxRaw = Math.max(...tempVals);
-  const tMin = Math.floor((tMinRaw - 1.5) / 2) * 2;
-  const tMax = Math.max(tMin + 8, Math.ceil((tMaxRaw + 1.5) / 2) * 2);
-  const yTemp = v => padT + plotH - ((Math.min(tMax, Math.max(tMin, v)) - tMin) / (tMax - tMin)) * plotH;
-
-  let gridSvg = "";
-  const gridSteps = 4;
-  for(let g = 0; g <= gridSteps; g++){
-    const frac = g / gridSteps;
-    const yy = padT + plotH - frac * plotH;
-    const tTick = tMin + frac * (tMax - tMin);
-    gridSvg += `<line x1="${padL}" y1="${yy.toFixed(1)}" x2="${w - padR}" y2="${yy.toFixed(1)}" stroke="#E2E8F0" stroke-width="1"/>`;
-    gridSvg += `<text x="${padL - 6}" y="${(yy + 3.5).toFixed(1)}" font-size="10" fill="#475569" text-anchor="end">${tTick.toFixed(0)}°</text>`;
-  }
-
-  let rightAxisSvg = "";
-  let legendSvg = "";
-  let linesSvg = "";
-  let dotsSvg = "";
-
-  if(mode === "tempRhCo2"){
-    // 우측 축 1: RH (40~100%), 우측 축 2: CO2 (300~1200 ppm)
-    const yRh = v => padT + plotH - ((Math.min(100, Math.max(40, v)) - 40) / 60) * plotH;
-    const yCo2 = v => padT + plotH - ((Math.min(1200, Math.max(300, v)) - 300) / 900) * plotH;
-
-    [0, 0.5, 1].forEach(frac => {
-      const yy = padT + plotH - frac * plotH;
-      const rhTick = 40 + frac * 60;
-      const co2Tick = 300 + frac * 900;
-      rightAxisSvg += `<text x="${w - padR + 5}" y="${(yy + 3.5).toFixed(1)}" font-size="9.5" fill="#0D9488" font-weight="700" text-anchor="start">${rhTick.toFixed(0)}%</text>`;
-      rightAxisSvg += `<text x="${w - 4}" y="${(yy + 3.5).toFixed(1)}" font-size="9.5" fill="#7C3AED" font-weight="700" text-anchor="end">${co2Tick.toFixed(0)}</text>`;
-    });
-    rightAxisSvg += `<text x="${w - padR + 5}" y="${padT - 10}" font-size="9" fill="#0D9488" font-weight="700">RH</text>`;
-    rightAxisSvg += `<text x="${w - 4}" y="${padT - 10}" font-size="9" fill="#7C3AED" font-weight="700" text-anchor="end">CO₂</text>`;
-
-    const mkPts = fn => pts.map((p, i) => `${xPos(i).toFixed(1)},${fn(p).toFixed(1)}`).join(" ");
-    linesSvg += `<polyline fill="none" stroke="#F97316" stroke-width="2" points="${mkPts(p => yTemp(p.tDay))}"/>`;
-    linesSvg += `<polyline fill="none" stroke="#DC2626" stroke-width="2.8" points="${mkPts(p => yTemp(p.t24))}"/>`;
-    linesSvg += `<polyline fill="none" stroke="#2563EB" stroke-width="2" stroke-dasharray="5 3" points="${mkPts(p => yTemp(p.tNight))}"/>`;
-    linesSvg += `<polyline fill="none" stroke="#0D9488" stroke-width="2" points="${mkPts(p => yRh(p.rh))}"/>`;
-    linesSvg += `<polyline fill="none" stroke="#7C3AED" stroke-width="2" stroke-dasharray="4 3" points="${mkPts(p => yCo2(p.co2))}"/>`;
-
-    pts.forEach((p, i) => {
-      const cx = xPos(i).toFixed(1);
-      dotsSvg += `<circle cx="${cx}" cy="${yTemp(p.tDay).toFixed(1)}" r="2.7" fill="#F97316" stroke="#fff" stroke-width="1"/>`;
-      dotsSvg += `<circle cx="${cx}" cy="${yTemp(p.t24).toFixed(1)}" r="3.4" fill="#DC2626" stroke="#fff" stroke-width="1.1"/>`;
-      dotsSvg += `<circle cx="${cx}" cy="${yTemp(p.tNight).toFixed(1)}" r="2.7" fill="#2563EB" stroke="#fff" stroke-width="1"/>`;
-      dotsSvg += `<circle cx="${cx}" cy="${yRh(p.rh).toFixed(1)}" r="2.7" fill="#0D9488" stroke="#fff" stroke-width="1"/>`;
-      dotsSvg += `<circle cx="${cx}" cy="${yCo2(p.co2).toFixed(1)}" r="2.7" fill="#7C3AED" stroke="#fff" stroke-width="1"/>`;
-    });
-
-    legendSvg = `
-      <g font-size="10" font-weight="700">
-        <line x1="${padL}" y1="12" x2="${padL+14}" y2="12" stroke="#F97316" stroke-width="2.2"/><text x="${padL+17}" y="15" fill="#C2410C">주간</text>
-        <line x1="${padL+46}" y1="12" x2="${padL+60}" y2="12" stroke="#DC2626" stroke-width="2.8"/><text x="${padL+63}" y="15" fill="#B91C1C">T24</text>
-        <line x1="${padL+90}" y1="12" x2="${padL+104}" y2="12" stroke="#2563EB" stroke-width="2.2" stroke-dasharray="4 2"/><text x="${padL+107}" y="15" fill="#1D4ED8">야간</text>
-        <line x1="${padL+136}" y1="12" x2="${padL+150}" y2="12" stroke="#0D9488" stroke-width="2.2"/><text x="${padL+153}" y="15" fill="#0F766E">습도(40~100%)</text>
-        <line x1="${padL+235}" y1="12" x2="${padL+249}" y2="12" stroke="#7C3AED" stroke-width="2.2" stroke-dasharray="4 2"/><text x="${padL+252}" y="15" fill="#6D28D9">CO₂(300~1200ppm)</text>
-      </g>`;
-  } else {
-    // 모드 B: T24 · VPD(0.0~2.4 kPa) · K_total(0.35~1.20)
-    const vpdMax = Math.max(2.0, Math.ceil(Math.max(...pts.map(p => p.vpd)) * 2) / 2);
-    const yVpd = v => padT + plotH - (Math.min(vpdMax, Math.max(0, v)) / vpdMax) * plotH;
-    const ktMin = 0.35, ktMax = 1.20;
-    const yKt = v => padT + plotH - ((Math.min(ktMax, Math.max(ktMin, v)) - ktMin) / (ktMax - ktMin)) * plotH;
-
-    // 최적 VPD (0.75~1.15 kPa) 배경 밴드
-    const vBandTop = yVpd(Math.min(vpdMax, 1.15));
-    const vBandBot = yVpd(0.75);
-    gridSvg += `<rect x="${padL}" y="${vBandTop.toFixed(1)}" width="${plotW}" height="${Math.max(0, vBandBot - vBandTop).toFixed(1)}" fill="rgba(13,148,136,0.08)"/>`;
-
-    [0, 0.5, 1].forEach(frac => {
-      const yy = padT + plotH - frac * plotH;
-      const vTick = frac * vpdMax;
-      const kTick = ktMin + frac * (ktMax - ktMin);
-      rightAxisSvg += `<text x="${w - padR + 5}" y="${(yy + 3.5).toFixed(1)}" font-size="9.5" fill="#0D9488" font-weight="700" text-anchor="start">${vTick.toFixed(1)}</text>`;
-      rightAxisSvg += `<text x="${w - 4}" y="${(yy + 3.5).toFixed(1)}" font-size="9.5" fill="#2563EB" font-weight="700" text-anchor="end">${kTick.toFixed(2)}</text>`;
-    });
-    rightAxisSvg += `<text x="${w - padR + 5}" y="${padT - 10}" font-size="9" fill="#0D9488" font-weight="700">VPD</text>`;
-    rightAxisSvg += `<text x="${w - 4}" y="${padT - 10}" font-size="9" fill="#2563EB" font-weight="700" text-anchor="end">K_tot</text>`;
-
-    const mkPts = fn => pts.map((p, i) => `${xPos(i).toFixed(1)},${fn(p).toFixed(1)}`).join(" ");
-    linesSvg += `<polyline fill="none" stroke="#DC2626" stroke-width="2.6" points="${mkPts(p => yTemp(p.t24))}"/>`;
-    linesSvg += `<polyline fill="none" stroke="#0D9488" stroke-width="2.2" points="${mkPts(p => yVpd(p.vpd))}"/>`;
-    linesSvg += `<polyline fill="none" stroke="#2563EB" stroke-width="2.4" stroke-dasharray="5 3" points="${mkPts(p => yKt(p.ktotal))}"/>`;
-
-    pts.forEach((p, i) => {
-      const cx = xPos(i).toFixed(1);
-      dotsSvg += `<circle cx="${cx}" cy="${yTemp(p.t24).toFixed(1)}" r="3.4" fill="#DC2626" stroke="#fff" stroke-width="1.1"/>`;
-      dotsSvg += `<circle cx="${cx}" cy="${yVpd(p.vpd).toFixed(1)}" r="3.2" fill="#0D9488" stroke="#fff" stroke-width="1.1"/>`;
-      dotsSvg += `<circle cx="${cx}" cy="${yKt(p.ktotal).toFixed(1)}" r="3.3" fill="#2563EB" stroke="#fff" stroke-width="1.1"/>`;
-    });
-
-    legendSvg = `
-      <g font-size="10" font-weight="700">
-        <line x1="${padL}" y1="12" x2="${padL+14}" y2="12" stroke="#DC2626" stroke-width="2.6"/><text x="${padL+17}" y="15" fill="#B91C1C">T24 (℃)</text>
-        <line x1="${padL+76}" y1="12" x2="${padL+90}" y2="12" stroke="#0D9488" stroke-width="2.4"/><text x="${padL+93}" y="15" fill="#0F766E">VPD (kPa · 연청색 최적대)</text>
-        <line x1="${padL+235}" y1="12" x2="${padL+249}" y2="12" stroke="#2563EB" stroke-width="2.4" stroke-dasharray="4 2"/><text x="${padL+252}" y="15" fill="#1D4ED8">종합 K_total (0.35~1.20)</text>
-      </g>`;
-  }
-
-  let xLabelsSvg = "";
-  let hitZonesSvg = "";
-  const slotW = n === 1 ? plotW : (plotW / (n - 1));
-  pts.forEach((p, i) => {
-    const cx = xPos(i);
-    if(n <= 13 || i % 2 === 0 || i === n - 1){
-      xLabelsSvg += `<text x="${cx.toFixed(1)}" y="${h - 14}" font-size="10.5" fill="#334155" font-weight="700" text-anchor="middle">${escHtml(p.label)}</text>`;
-    }
-    if(active.envPreset === "fasd9s9p" && p.stageLabel){
-      const shortSt = p.stageLabel.split(" ")[0];
-      xLabelsSvg += `<text x="${cx.toFixed(1)}" y="${h - 3}" font-size="8.5" fill="#2563EB" font-weight="700" text-anchor="middle">${escHtml(shortSt)}</text>`;
-    }
-    const rx = Math.max(padL, cx - slotW / 2);
-    const rw = Math.min(w - padR, cx + slotW / 2) - rx;
-    hitZonesSvg += `<rect class="env-hover-hit" data-env-pt-idx="${i}" x="${rx.toFixed(1)}" y="${padT}" width="${Math.max(12, rw).toFixed(1)}" height="${plotH}" fill="transparent" style="cursor:crosshair"/>`;
+  const cfg = { svgId: "envChartSvg", guideId: "envChartGuide", w: 640, h: 236, padL: 42, padR: 54, padT: 30, padB: 34, large: false };
+  host.innerHTML = buildEnvChartSvgMarkup(pts, mode, cfg);
+  bindEnvChartTooltipEvents({
+    svgId: "envChartSvg",
+    wrapId: "envChartWrap",
+    tooltipId: "envChartTooltip",
+    guideId: "envChartGuide",
+    w: cfg.w,
+    padL: cfg.padL,
+    padR: cfg.padR
   });
 
-  host.innerHTML = `
-    <svg id="envChartSvg" viewBox="0 0 ${w} ${h}" role="img" aria-label="월별 실내 환경 시계열 꺾은선 그래프">
-      ${legendSvg}
-      <text x="${padL - 6}" y="${padT - 10}" font-size="9" fill="#475569" font-weight="700" text-anchor="end">℃</text>
-      ${gridSvg}
-      ${rightAxisSvg}
-      <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="#CBD5E1"/>
-      <line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="#CBD5E1"/>
-      <line id="envChartGuide" x1="0" y1="${padT}" x2="0" y2="${padT + plotH}" stroke="#2563EB" stroke-width="1.2" stroke-dasharray="3 3" opacity="0"/>
-      ${linesSvg}
-      ${dotsSvg}
-      ${xLabelsSvg}
-      ${hitZonesSvg}
-    </svg>`;
-
-  bindEnvChartTooltipEvents();
+  if($("envChartModal") && !$("envChartModal").hidden){
+    renderEnvChartModal();
+  }
 }
 
-function bindEnvChartTooltipEvents(){
-  const svg = $("envChartSvg");
-  const wrap = $("envChartWrap");
-  const tt = $("envChartTooltip");
-  const guide = $("envChartGuide");
+function bindEnvChartTooltipEvents(opts){
+  const {
+    svgId = "envChartSvg",
+    wrapId = "envChartWrap",
+    tooltipId = "envChartTooltip",
+    guideId = "envChartGuide",
+    w = 640,
+    padL = 42,
+    padR = 54
+  } = opts || {};
+  const svg = $(svgId);
+  const wrap = $(wrapId);
+  const tt = $(tooltipId);
+  const guide = $(guideId);
   if(!svg || !wrap || !tt) return;
 
   const showTip = (idx, clientX, clientY) => {
@@ -2667,7 +2858,8 @@ function bindEnvChartTooltipEvents(){
     if(!p) return;
     if(guide){
       const n = envChartPointsCache.length;
-      const xPos = n === 1 ? (42 + (640 - 42 - 54) / 2) : (42 + (idx / (n - 1)) * (640 - 42 - 54));
+      const plotW = w - padL - padR;
+      const xPos = n === 1 ? (padL + plotW / 2) : (padL + (idx / (n - 1)) * plotW);
       guide.setAttribute("x1", xPos.toFixed(1));
       guide.setAttribute("x2", xPos.toFixed(1));
       guide.setAttribute("opacity", "0.85");
@@ -3987,12 +4179,28 @@ $("baselineTargetBtn").onclick = () => {
 
 document.querySelectorAll("[data-env-chart-mode]").forEach(btn => {
   btn.onclick = () => {
-    document.querySelectorAll("[data-env-chart-mode]").forEach(b => b.classList.remove("active"));
-    btn.classList.add("active");
-    active.envChartMode = btn.dataset.envChartMode || "tempRhCo2";
+    const mode = btn.dataset.envChartMode || "tempRhCo2";
+    document.querySelectorAll("[data-env-chart-mode]").forEach(b => {
+      b.classList.toggle("active", (b.dataset.envChartMode || "tempRhCo2") === mode);
+    });
+    active.envChartMode = mode;
     renderEnvChart();
     saveStateToLocalStorage();
   };
+});
+
+if($("openEnvChartModalBtn")) $("openEnvChartModalBtn").onclick = openEnvChartModal;
+if($("envChartWrap")) $("envChartWrap").onclick = openEnvChartModal;
+if($("closeEnvChartModalBtn")) $("closeEnvChartModalBtn").onclick = closeEnvChartModal;
+if($("envChartModal")){
+  $("envChartModal").onclick = e => {
+    if(e.target === $("envChartModal")) closeEnvChartModal();
+  };
+}
+document.addEventListener("keydown", e => {
+  if(e.key === "Escape" && $("envChartModal") && !$("envChartModal").hidden){
+    closeEnvChartModal();
+  }
 });
 
 $("envPreset").onchange = () => {
