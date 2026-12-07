@@ -71,6 +71,8 @@ except ImportError:
 # ==============================================================================
 # 1. HTML(LMH-Tomato-Planner-v4.0)과 100% 동기화된 상수 · 기본 환경 프리셋
 # ==============================================================================
+SCHEMA_VERSION = "4.8.1"
+SOURCE_APP = "YieldPrediction"
 DAY_SEC = 86400
 PYEONG_TO_M2 = 3.305785
 DEFAULT_BASE_EFF = 8.0
@@ -79,6 +81,8 @@ DEFAULT_CALIB_DIR = "data/calib_csv"
 DEFAULT_WEATHER_DIR = "data/weather"
 DEFAULT_PLAN_DIR = "data/plan"
 DEFAULT_TRAIN_STATE_FILE = "data/.ml_train_state.json"
+DEFAULT_MODEL_REGISTRY_FILE = "yield_model_registry.json"
+DEFAULT_COLD_START_STANDARDS_FILE = "cold_start_standards.csv"
 SUPPORTED_CALIB_EXTS = (".csv", ".xlsx", ".xls")
 DEFAULT_MODEL_CHOICE = "auto"
 DEFAULT_SELECT_METRIC = "mae"
@@ -86,15 +90,50 @@ MIN_HGB_SAFE_SAMPLES = 6
 SUPPORTED_MODEL_CHOICES = ("auto", "rf", "hgb")
 SUPPORTED_SELECT_METRICS = ("mae", "rmse")
 
-# 공통 연결 키(시간·구역) 표준 정의
+# 공통 연결 키(시간·구역) 표준 정의 (4.8.1)
 COMMON_KEY_FIELDS: List[str] = [
-    "date",      # 표준 일자 (YYYY-MM-DD)
-    "year",      # 연도 (YYYY)
-    "month",     # 월 (1~12)
-    "iso_week",  # ISO 연주차 (1~53)
-    "week_no",   # 작기/파일 기준 주차 (1~N)
-    "zone_id",   # 구역/작기/지점 식별자 (미지정 시 Zone_A)
+    "zone_id",    # 구역/작기/지점 식별자 (미지정 시 Zone_A)
+    "week_no",    # 작기/파일 기준 주차 (1~N)
+    "timestamp",  # ISO 타임스탬프 (선택/연계용)
+    "date",       # 표준 일자 (YYYY-MM-DD)
+    "year",       # 연도 (YYYY)
+    "month",      # 월 (1~12)
+    "iso_week",   # ISO 연주차 (1~53)
 ]
+
+# 4.6·4.8 마스터 핵심 변수 (st_ 1:1 쌍 대상 29개)
+MASTER_46_48_VARS: List[str] = [
+    "dli_daily",
+    "cum_pn_8w",
+    "cum_pn_daily",
+    "co2_ppm",
+    "co2_supply_daily",
+    "t_mean",
+    "stem_diameter",
+    "leaf_count",
+    "flower_count_truss",
+    "fruit_load",
+    "y_actual",
+    "y_target",
+    "grade_distribution",
+    "brix_variance",
+    "stem_elong_weekly",
+    "ec_diff_feed_drain",
+    "vwc",
+    "truss_no",
+    "flower_date",
+    "pai_score",
+    "w_avg",
+    "y_pred_3_4w",
+    "co2_drawdown_rate",
+    "tr_index",
+    "lagged_dli_7w",
+    "lagged_temp_7w",
+    "yield_swing_delta",
+    "ma_3week",
+    "swing_index",
+]
+ST_46_48_COLS: List[str] = [f"st_{v}" for v in MASTER_46_48_VARS]
 
 # 데이터소스별 입력 변수(컬럼) 표준 순서
 WEATHER_INPUT_COLS: List[str] = [
@@ -102,15 +141,16 @@ WEATHER_INPUT_COLS: List[str] = [
 ]
 PLAN_INPUT_COLS: List[str] = [
     "week_no", "date", "year", "month", "iso_week", "zone_id",
-    "mj_out", "dyn_lag", "eff_w", "t_mean", "t_day", "t_night", "rh_mean", "co2_mean",
+    "mj_out", "dyn_lag", "eff_w", "t_mean", "t_day", "t_night", "rh_mean", "co2_ppm",
 ]
 CALIB_INPUT_COLS: List[str] = [
-    "date", "year", "month", "iso_week", "week_no", "zone_id",
-    "y_actual", "obs_mass",
-    "mj_out", "t_mean", "t_day", "t_night", "dif", "rh_mean", "vpd_mean", "co2_mean",
+    "zone_id", "week_no", "date", "timestamp", "year", "month", "iso_week",
+    "y_actual", "y_target", "w_avg",
+    "mj_out", "t_mean", "t_day", "t_night", "dif", "rh_mean", "vpd_mean", "co2_ppm",
     "dli_daily", "nat_dli", "add_dli", "eff_w",
     "dyn_lag", "sink_part", "ss_ratio", "fruit_load",
-    "ma_3week", "cum_p_n_8w", "tr_ratio", "orig_kg_sim", "adj_kg_sim",
+    "ma_3week", "cum_pn_8w", "cum_pn_daily", "tr_index",
+    "lagged_dli_7w", "lagged_temp_7w", "orig_kg_sim", "adj_kg_sim",
 ]
 
 FEATURES = [
@@ -126,7 +166,7 @@ FEATURES = [
     "dif",
     "rh_mean",
     "vpd_mean",
-    "co2_mean",
+    "co2_ppm",
     "rtr",
     "k_vpd",
     "k_temp",
@@ -139,10 +179,128 @@ FEATURES = [
     "fruit_load",
     "adj_kg_sim",
     "orig_kg_sim",
-    "cum_p_n_8w",
-    "tr_ratio",
+    "cum_pn_8w",
+    "cum_pn_daily",
+    "tr_index",
+    "w_avg",
+    "lagged_dli_7w",
+    "lagged_temp_7w",
 ]
 TARGET = "y_actual"
+
+
+def default_yield_model_registry() -> Dict[str, Any]:
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "source_app": SOURCE_APP,
+        "target": TARGET,
+        "common_join_keys": ["zone_id", "week_no", "timestamp", "date"],
+        "features_order": list(FEATURES),
+        "holdout_window": {
+            "short_term_horizon_weeks": 4,
+            "holdout_weeks": 4,
+            "cv_strategy": "kfold",
+            "cv_folds_small": 3,
+            "cv_folds_standard": 5,
+            "small_sample_cv_threshold": 10,
+            "min_train_samples": 4,
+            "min_hgb_safe_samples": MIN_HGB_SAFE_SAMPLES,
+            "random_state": 42,
+        },
+        "selection_policy": {
+            "default_model": DEFAULT_MODEL_CHOICE,
+            "default_metric": DEFAULT_SELECT_METRIC,
+            "supported_models": list(SUPPORTED_MODEL_CHOICES),
+            "supported_metrics": list(SUPPORTED_SELECT_METRICS),
+        },
+        "hyperparameters": {
+            "RandomForestRegressor": {
+                "n_estimators": 200,
+                "max_depth": 6,
+                "min_samples_leaf_max": 2,
+                "random_state": 42,
+                "pure_py_fallback": {"n_estimators": 80, "max_depth": 5},
+            },
+            "HistGradientBoostingRegressor": {
+                "min_safe_samples": MIN_HGB_SAFE_SAMPLES,
+                "small_sample_threshold": 20,
+                "small_sample": {
+                    "max_iter": 60,
+                    "learning_rate": 0.06,
+                    "max_depth": 3,
+                    "max_leaf_nodes": 7,
+                    "min_samples_leaf_min": 2,
+                    "min_samples_leaf_max": 5,
+                    "l2_regularization": 2.0,
+                    "max_bins_max": 64,
+                    "early_stopping": False,
+                },
+                "standard": {
+                    "max_iter": 120,
+                    "learning_rate": 0.06,
+                    "max_depth": 4,
+                    "max_leaf_nodes": 15,
+                    "min_samples_leaf_min": 3,
+                    "min_samples_leaf_max": 10,
+                    "l2_regularization": 1.0,
+                    "max_bins_max": 128,
+                    "early_stopping": False,
+                },
+                "random_state": 42,
+            },
+        },
+        "master_variables_4_6_4_8": list(MASTER_46_48_VARS),
+    }
+
+
+def load_yield_model_registry(registry_path: Optional[str] = None) -> Dict[str, Any]:
+    """yield_model_registry.json을 로드하고 누락 필드는 기본 규격으로 보완한다."""
+    reg_default = default_yield_model_registry()
+    cand_paths: List[Path] = []
+    if registry_path:
+        cand_paths.append(Path(registry_path))
+    else:
+        cand_paths.extend([Path(DEFAULT_MODEL_REGISTRY_FILE), Path("data") / DEFAULT_MODEL_REGISTRY_FILE])
+
+    chosen: Optional[Path] = next((p for p in cand_paths if p.exists() and p.is_file()), None)
+    if chosen is None:
+        target_write = Path(registry_path) if registry_path else Path(DEFAULT_MODEL_REGISTRY_FILE)
+        try:
+            target_write.parent.mkdir(parents=True, exist_ok=True)
+            target_write.write_text(json.dumps(reg_default, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+        reg_default["_path"] = str(target_write)
+        return reg_default
+
+    try:
+        loaded = json.loads(chosen.read_text(encoding="utf-8"))
+        if not isinstance(loaded, dict):
+            reg_default["_path"] = str(chosen)
+            return reg_default
+        merged = dict(reg_default)
+        merged.update(loaded)
+        if not isinstance(merged.get("features_order"), list) or not merged["features_order"]:
+            merged["features_order"] = list(FEATURES)
+        hw = dict(reg_default["holdout_window"])
+        if isinstance(loaded.get("holdout_window"), dict):
+            hw.update(loaded["holdout_window"])
+        merged["holdout_window"] = hw
+        hp = dict(reg_default["hyperparameters"])
+        if isinstance(loaded.get("hyperparameters"), dict):
+            for k, v in loaded["hyperparameters"].items():
+                if isinstance(v, dict) and isinstance(hp.get(k), dict):
+                    sub = dict(hp[k])
+                    sub.update(v)
+                    hp[k] = sub
+                else:
+                    hp[k] = v
+        merged["hyperparameters"] = hp
+        merged["_path"] = str(chosen)
+        return merged
+    except Exception:
+        reg_default["_path"] = str(chosen)
+        return reg_default
 
 
 def _make_env_row(temp: float, dif: float, rh: float, co2: float) -> Dict[str, float]:
@@ -765,7 +923,7 @@ def simulate_masterplan(
                 "dif": 0.0,
                 "rh_mean": 0.0,
                 "vpd_mean": 0.0,
-                "co2_mean": 0.0,
+                "co2_ppm": 0.0,
                 "rtr": 0.0,
                 "k_vpd": 0.0,
                 "k_temp": 0.0,
@@ -812,7 +970,7 @@ def simulate_masterplan(
                 ct["dif"] += phys_day["dif"] * w_contrib
                 ct["rh_mean"] += phys_day["RH"] * w_contrib
                 ct["vpd_mean"] += phys_day["vpd"] * w_contrib
-                ct["co2_mean"] += phys_day["CO2"] * w_contrib
+                ct["co2_ppm"] += phys_day["CO2"] * w_contrib
                 ct["rtr"] += phys_day["rtr"] * w_contrib
                 ct["k_vpd"] += phys_day["kvpd"] * w_contrib
                 ct["k_temp"] += phys_day["ktemp"] * w_contrib
@@ -831,6 +989,7 @@ def simulate_masterplan(
             h["predMass"] = h["massSum"] / h["dayCount"]
             for k, v in h["contribTotals"].items():
                 h[k] = v / w_sum
+            h["co2_mean"] = h["co2_ppm"]
         else:
             p_same = r_same["phys"]
             h["avgLag"] = float(r_same["dynLag"])
@@ -847,6 +1006,7 @@ def simulate_masterplan(
             h["dif"] = float(p_same["dif"])
             h["rh_mean"] = float(p_same["RH"])
             h["vpd_mean"] = float(p_same["vpd"])
+            h["co2_ppm"] = float(p_same["CO2"])
             h["co2_mean"] = float(p_same["CO2"])
             h["rtr"] = float(p_same["rtr"])
             h["k_vpd"] = float(p_same["kvpd"])
@@ -1530,6 +1690,8 @@ CALIB_EXACT_ALIASES: Dict[str, str] = {
     "주": "week_no",
     "wk": "week_no",
     "date": "date",
+    "timestamp": "timestamp",
+    "ts": "timestamp",
     "time": "date",
     "start": "date",
     "startdate": "date",
@@ -1539,7 +1701,7 @@ CALIB_EXACT_ALIASES: Dict[str, str] = {
     "관측일": "date",
     "시작일": "date",
     "수확일": "date",
-    # 타깃: 실측 수확량
+    # 타깃: 실측 및 목표 수확량
     "y_actual": "y_actual",
     "yactual": "y_actual",
     "obs_kg": "y_actual",
@@ -1559,23 +1721,38 @@ CALIB_EXACT_ALIASES: Dict[str, str] = {
     "yield": "y_actual",
     "수확량": "y_actual",
     "실측": "y_actual",
-    # 실측 보조 관측치
-    "obs_mass": "obs_mass",
-    "obsmass": "obs_mass",
-    "실측단과중": "obs_mass",
-    "실측단과중(g)": "obs_mass",
-    "단과중": "obs_mass",
+    "y_target": "y_target",
+    "ytarget": "y_target",
+    "target_yield": "y_target",
+    "targetyield": "y_target",
+    "목표수확량": "y_target",
+    # 평균 단과중 (마스터 코드: w_avg, 레거시 별칭: obs_mass, fruit_weight_avg, avg_fruit_weight)
+    "w_avg": "w_avg",
+    "wavg": "w_avg",
+    "obs_mass": "w_avg",
+    "obsmass": "w_avg",
+    "fruit_weight_avg": "w_avg",
+    "fruitweightavg": "w_avg",
+    "avg_fruit_weight": "w_avg",
+    "avgfruitweight": "w_avg",
+    "평균단과중": "w_avg",
+    "평균단과중(g)": "w_avg",
+    "실측단과중": "w_avg",
+    "실측단과중(g)": "w_avg",
+    "단과중": "w_avg",
+    "단과중(g)": "w_avg",
     "obs_mj": "mj_out",
     "obsmj": "mj_out",
     "실측외부일사": "mj_out",
     "실측외부일사(mj/m2/일)": "mj_out",
     "실측일사": "mj_out",
+    # 평균온도 (마스터 코드: t_mean, 레거시 별칭: t_avg, temp_mean, obs_t24, t24)
     "obs_t24": "t_mean",
     "obst24": "t_mean",
     "실측t24": "t_mean",
     "실측t24(c)": "t_mean",
     "실측t24(℃)": "t_mean",
-    # 주요 환경/생육 변수
+    # 주요 환경/생육 변수 (4.6·4.8 마스터 변수코드 + 레거시 호환)
     "dli_daily": "dli_daily",
     "dlidaily": "dli_daily",
     "dli": "dli_daily",
@@ -1608,6 +1785,10 @@ CALIB_EXACT_ALIASES: Dict[str, str] = {
     "주별광효율": "eff_w",
     "t_mean": "t_mean",
     "tmean": "t_mean",
+    "t_avg": "t_mean",
+    "tavg": "t_mean",
+    "temp_mean": "t_mean",
+    "tempmean": "t_mean",
     "t24": "t_mean",
     "t24(℃)": "t_mean",
     "temp": "t_mean",
@@ -1624,6 +1805,8 @@ CALIB_EXACT_ALIASES: Dict[str, str] = {
     "tnight": "t_night",
     "야간온도": "t_night",
     "dif": "dif",
+    "dif_temp": "dif",
+    "diftemp": "dif",
     "주야간온도차": "dif",
     "vpd_mean": "vpd_mean",
     "vpdmean": "vpd_mean",
@@ -1638,10 +1821,19 @@ CALIB_EXACT_ALIASES: Dict[str, str] = {
     "상대습도": "rh_mean",
     "상대습도(%)": "rh_mean",
     "습도": "rh_mean",
-    "co2_mean": "co2_mean",
-    "co2mean": "co2_mean",
-    "co2": "co2_mean",
-    "co2(ppm)": "co2_mean",
+    # CO2 농도 (마스터 코드: co2_ppm, 레거시 별칭: co2_mean, co2)
+    "co2_ppm": "co2_ppm",
+    "co2ppm": "co2_ppm",
+    "co2_mean": "co2_ppm",
+    "co2mean": "co2_ppm",
+    "co2": "co2_ppm",
+    "co2(ppm)": "co2_ppm",
+    "co2_supply_daily": "co2_supply_daily",
+    "co2supplydaily": "co2_supply_daily",
+    "co2공급량": "co2_supply_daily",
+    "co2_drawdown_rate": "co2_drawdown_rate",
+    "co2drawdownrate": "co2_drawdown_rate",
+    "co2소모율": "co2_drawdown_rate",
     "rtr": "rtr",
     "k_vpd": "k_vpd",
     "kvpd": "k_vpd",
@@ -1665,10 +1857,63 @@ CALIB_EXACT_ALIASES: Dict[str, str] = {
     "fruit_load": "fruit_load",
     "fruitload": "fruit_load",
     "착과부하": "fruit_load",
-    "cum_p_n_8w": "cum_p_n_8w",
-    "cumpn8w": "cum_p_n_8w",
-    "tr_ratio": "tr_ratio",
-    "trratio": "tr_ratio",
+    # 8주/일일 순광합성 적산 (마스터: cum_pn_8w, cum_pn_daily / 레거시: cum_p_n_8w)
+    "cum_pn_8w": "cum_pn_8w",
+    "cumpn8w": "cum_pn_8w",
+    "cum_p_n_8w": "cum_pn_8w",
+    "8주순광합성적산": "cum_pn_8w",
+    "cum_pn_daily": "cum_pn_daily",
+    "cumpndaily": "cum_pn_daily",
+    "pn_daily": "cum_pn_daily",
+    "일일순광합성": "cum_pn_daily",
+    # T/R 지수 (마스터: tr_index / 레거시: tr_ratio)
+    "tr_index": "tr_index",
+    "trindex": "tr_index",
+    "tr_ratio": "tr_index",
+    "trratio": "tr_index",
+    "tr지수": "tr_index",
+    # 4.6·4.8 추가 생육/예측/스윙 변수
+    "stem_diameter": "stem_diameter",
+    "stemdiameter": "stem_diameter",
+    "경경": "stem_diameter",
+    "leaf_count": "leaf_count",
+    "leafcount": "leaf_count",
+    "엽수": "leaf_count",
+    "flower_count_truss": "flower_count_truss",
+    "flowercounttruss": "flower_count_truss",
+    "착화수": "flower_count_truss",
+    "grade_distribution": "grade_distribution",
+    "gradedistribution": "grade_distribution",
+    "등급분포": "grade_distribution",
+    "brix_variance": "brix_variance",
+    "brixvariance": "brix_variance",
+    "당도분산": "brix_variance",
+    "stem_elong_weekly": "stem_elong_weekly",
+    "stemelongweekly": "stem_elong_weekly",
+    "주간생장량": "stem_elong_weekly",
+    "ec_diff_feed_drain": "ec_diff_feed_drain",
+    "ecdifffeeddrain": "ec_diff_feed_drain",
+    "ec편차": "ec_diff_feed_drain",
+    "vwc": "vwc",
+    "배지함수율": "vwc",
+    "truss_no": "truss_no",
+    "trussno": "truss_no",
+    "화방번호": "truss_no",
+    "flower_date": "flower_date",
+    "flowerdate": "flower_date",
+    "개화일": "flower_date",
+    "pai_score": "pai_score",
+    "paiscore": "pai_score",
+    "y_pred_3_4w": "y_pred_3_4w",
+    "ypred34w": "y_pred_3_4w",
+    "lagged_dli_7w": "lagged_dli_7w",
+    "laggeddli7w": "lagged_dli_7w",
+    "lagged_temp_7w": "lagged_temp_7w",
+    "laggedtemp7w": "lagged_temp_7w",
+    "yield_swing_delta": "yield_swing_delta",
+    "yieldswingdelta": "yield_swing_delta",
+    "swing_index": "swing_index",
+    "swingindex": "swing_index",
     "ma_3week": "ma_3week",
     "ma3week": "ma_3week",
     "3주이동평균": "ma_3week",
@@ -1686,8 +1931,9 @@ CALIB_BASE_ALIASES: Dict[str, str] = {
 
 RICH_FEATURE_KEYS = {
     "dli_daily", "nat_dli", "add_dli", "t_day", "t_night", "dif",
-    "vpd_mean", "rh_mean", "co2_mean", "cum_p_n_8w", "tr_ratio",
-    "fruit_load", "ma_3week", "k_total", "ss_ratio", "orig_kg_sim", "adj_kg_sim",
+    "vpd_mean", "rh_mean", "co2_ppm", "cum_pn_8w", "cum_pn_daily", "tr_index",
+    "w_avg", "fruit_load", "ma_3week", "k_total", "ss_ratio",
+    "lagged_dli_7w", "lagged_temp_7w", "orig_kg_sim", "adj_kg_sim",
 }
 
 
@@ -1696,12 +1942,24 @@ def _normalize_header_token(name: str) -> str:
 
 
 def _resolve_calib_column_name(header: str) -> Optional[str]:
-    exact_tok = _normalize_header_token(header)
+    raw_clean = str(header).strip().lstrip("\ufeff")
+    if not raw_clean:
+        return None
+    # st_ 접두사 1:1 규칙 및 레거시 st_* 자동 정규화 (station / start 오탐 방지 위해 구분자 있는 st_ / st- 만 처리)
+    m_st = re.match(r"^st[\s_\-]+(.+)$", raw_clean, flags=re.IGNORECASE)
+    if m_st:
+        inner_canon = _resolve_calib_column_name(m_st.group(1))
+        if inner_canon:
+            return inner_canon if inner_canon.startswith("st_") else f"st_{inner_canon}"
+        inner_tok = _normalize_header_token(m_st.group(1))
+        return f"st_{inner_tok}" if inner_tok else None
+
+    exact_tok = _normalize_header_token(raw_clean)
     if not exact_tok:
         return None
     if exact_tok in CALIB_EXACT_ALIASES:
         return CALIB_EXACT_ALIASES[exact_tok]
-    base_tok = _normalize_header_token(re.sub(r"\([^)]*\)", "", header))
+    base_tok = _normalize_header_token(re.sub(r"\([^)]*\)", "", raw_clean))
     if base_tok in CALIB_BASE_ALIASES:
         return CALIB_BASE_ALIASES[base_tok]
     return None
@@ -1716,16 +1974,167 @@ def _split_csv_row(line: str) -> List[str]:
 def _sanitize_calib_numeric(field: str, val: Optional[float]) -> Optional[float]:
     if val is None or not math.isfinite(val):
         return None
-    if field in ("y_actual", "obs_mass", "mj_out", "dli_daily", "nat_dli", "add_dli", "eff_w", "vpd_mean", "orig_kg_sim", "adj_kg_sim", "ma_3week", "cum_p_n_8w", "fruit_load"):
+    base_f = field[3:] if field.startswith("st_") else field
+    if base_f in (
+        "y_actual", "y_target", "w_avg", "mj_out", "dli_daily", "nat_dli", "add_dli",
+        "eff_w", "vpd_mean", "orig_kg_sim", "adj_kg_sim", "ma_3week",
+        "cum_pn_8w", "cum_pn_daily", "fruit_load", "lagged_dli_7w",
+        "stem_diameter", "leaf_count", "flower_count_truss", "vwc", "truss_no",
+        "y_pred_3_4w", "co2_supply_daily", "co2_drawdown_rate", "pai_score",
+    ):
         if val < 0.0:
             return None
-    if field == "rh_mean" and not (0.0 <= val <= 100.0):
+    if base_f == "rh_mean" and not (0.0 <= val <= 100.0):
         return None
-    if field == "co2_mean" and val <= 0.0:
+    if base_f == "co2_ppm" and val <= 0.0:
         return None
-    if field == "t_mean" and not (-20.0 <= val <= 60.0):
+    if base_f in ("t_mean", "lagged_temp_7w") and not (-20.0 <= val <= 60.0):
         return None
     return float(val)
+
+
+def auto_discover_standards_csv(standards_csv_path: Optional[str] = None) -> Optional[Path]:
+    """cold_start_standards.csv 경로를 탐색한다."""
+    cands: List[Path] = []
+    if standards_csv_path:
+        cands.append(Path(standards_csv_path))
+    else:
+        cands.extend([
+            Path(DEFAULT_COLD_START_STANDARDS_FILE),
+            Path("data") / DEFAULT_COLD_START_STANDARDS_FILE,
+            Path("public") / DEFAULT_COLD_START_STANDARDS_FILE,
+        ])
+    return next((p for p in cands if p.exists() and p.is_file()), None)
+
+
+def load_cold_start_standards(standards_path: Any) -> Dict[str, Any]:
+    """
+    cold_start_standards.csv를 로드하여 st_ 1:1 마스터 변수코드로 정규화한다.
+    레거시 컬럼(st_cum_p_n_8w, st_tr_ratio, st_t_avg, st_fruit_weight_avg 등)도 자동 정규화한다.
+    """
+    s_path = Path(standards_path)
+    text = decode_text_auto(s_path)
+    raw_lines = [ln for ln in text.splitlines() if ln.strip()]
+    if len(raw_lines) < 2:
+        return {"path": str(s_path), "rows": 0, "by_zone_week": {}, "by_week": {}}
+
+    grid = [_split_csv_row(ln) for ln in raw_lines]
+    headers = grid[0]
+    mapped: List[Optional[str]] = [_resolve_calib_column_name(h) for h in headers]
+
+    by_zone_week: Dict[Tuple[str, int], Dict[str, Any]] = {}
+    by_week: Dict[int, Dict[str, Any]] = {}
+    row_cnt = 0
+
+    for cells in grid[1:]:
+        if not cells or all(c == "" for c in cells):
+            continue
+        rec: Dict[str, Any] = {"zone_id": "Zone_A", "week_no": None}
+        for idx, canon in enumerate(mapped):
+            if canon is None or idx >= len(cells):
+                continue
+            raw_v = cells[idx].strip()
+            if not raw_v:
+                continue
+            if canon == "zone_id":
+                rec["zone_id"] = normalize_zone_id(raw_v, "Zone_A")
+            elif canon == "week_no":
+                wn = to_float(re.sub(r"[^0-9.-]", "", raw_v))
+                if wn is not None and int(round(wn)) >= 1:
+                    rec["week_no"] = int(round(wn))
+            elif canon in ("flower_date", "st_flower_date", "date", "timestamp"):
+                d_norm = normalize_weather_date(raw_v)
+                rec[canon if canon.startswith("st_") else f"st_{canon}"] = d_norm or raw_v
+            else:
+                st_key = canon if canon.startswith("st_") else f"st_{canon}"
+                num_v = _sanitize_calib_numeric(st_key, to_float(raw_v))
+                if num_v is not None:
+                    rec[st_key] = num_v
+
+        if rec.get("week_no") is None:
+            continue
+        zk = str(rec["zone_id"]).lower()
+        wk = int(rec["week_no"])
+        by_zone_week[(zk, wk)] = rec
+        if wk not in by_week:
+            by_week[wk] = rec
+        row_cnt += 1
+
+    return {
+        "path": str(s_path),
+        "rows": row_cnt,
+        "by_zone_week": by_zone_week,
+        "by_week": by_week,
+        "columns": [c for c in mapped if c],
+    }
+
+
+def _lookup_standard_row(
+    standards_ds: Optional[Dict[str, Any]],
+    zone_id: str,
+    week_no: int,
+) -> Dict[str, Any]:
+    if not standards_ds:
+        return {}
+    zk = normalize_zone_id(zone_id, "Zone_A").lower()
+    by_zw = standards_ds.get("by_zone_week") or {}
+    by_w = standards_ds.get("by_week") or {}
+    if (zk, week_no) in by_zw:
+        return by_zw[(zk, week_no)]
+    if ("zone_a", week_no) in by_zw:
+        return by_zw[("zone_a", week_no)]
+    return by_w.get(week_no) or {}
+
+
+def auto_discover_steering_plan_json(steering_plan_path: Optional[str] = None) -> Optional[Path]:
+    cands: List[Path] = []
+    if steering_plan_path:
+        cands.append(Path(steering_plan_path))
+    else:
+        cands.extend([
+            Path("steering_plan.json"),
+            Path(DEFAULT_PLAN_DIR) / "steering_plan.json",
+            Path("data") / "steering_plan.json",
+        ])
+    return next((p for p in cands if p.exists() and p.is_file()), None)
+
+
+def load_steering_plan_context(steering_path: Any) -> Dict[Tuple[str, int], Dict[str, Any]]:
+    """CropSteering 4.2 연계 파일(steering_plan.json, schema 4.8.1)을 선택적으로 파싱한다."""
+    try:
+        raw = json.loads(Path(steering_path).read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    items = (
+        raw
+        if isinstance(raw, list)
+        else (
+            (raw.get("plans") or raw.get("weekly") or raw.get("weeks") or raw.get("rows") or [raw])
+            if isinstance(raw, dict)
+            else []
+        )
+    )
+    ctx: Dict[Tuple[str, int], Dict[str, Any]] = {}
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        zid = normalize_zone_id(it.get("zone_id") or it.get("zone"), "Zone_A")
+        wk_raw = to_float(it.get("week_no") or it.get("week"))
+        if wk_raw is None or int(round(wk_raw)) < 1:
+            continue
+        wk = int(round(wk_raw))
+        tr_idx = to_float(it.get("tr_index") if it.get("tr_index") is not None else it.get("tr_ratio"))
+        rtr_v = to_float(it.get("rtr"))
+        dif_v = to_float(it.get("dif_temp") if it.get("dif_temp") is not None else it.get("dif"))
+        ctx[(zid.lower(), wk)] = {
+            "tr_index": tr_idx,
+            "rtr": rtr_v,
+            "dif": dif_v,
+            "gbi_score": to_float(it.get("gbi_score")),
+            "steering_stage": it.get("steering_stage"),
+            "steering_active": it.get("steering_active"),
+        }
+    return ctx
 
 
 def _excel_cell_to_str(val: Any) -> str:
@@ -2022,10 +2431,19 @@ def _parse_flexible_calib_grid(
                     continue
                 if canon == "zone_id":
                     rec["zone_id"] = normalize_zone_id(raw_val, default_zone)
+                elif canon == "timestamp":
+                    rec["timestamp"] = raw_val
+                    if not rec.get("date"):
+                        d_norm = normalize_weather_date(raw_val[:10])
+                        if d_norm:
+                            rec["date"] = d_norm
                 elif canon == "date":
                     d_norm = normalize_weather_date(raw_val)
                     if d_norm:
                         rec["date"] = d_norm
+                elif canon in ("flower_date", "st_flower_date"):
+                    d_norm = normalize_weather_date(raw_val)
+                    rec[canon] = d_norm or raw_val
                 elif canon == "year":
                     yr_num = to_float(re.sub(r"[^0-9.-]", "", raw_val))
                     if yr_num is not None and 1900 <= int(round(yr_num)) <= 2199:
@@ -2062,7 +2480,7 @@ def _parse_flexible_calib_grid(
             offset = 1 if (len(cells) >= 3 and normalize_weather_date(cells[1]) is not None) else 0
             if offset == 1 and rec["date"] is None:
                 rec["date"] = normalize_weather_date(cells[1])
-            pos_fields = ("y_actual", "obs_mass", "mj_out", "t_mean")
+            pos_fields = ("y_actual", "w_avg", "mj_out", "t_mean")
             for k_offset, fname in enumerate(pos_fields):
                 c_idx = 1 + offset + k_offset
                 if c_idx < len(cells):
@@ -2090,7 +2508,7 @@ def _parse_flexible_calib_grid(
             continue
         has_useful_val = any(
             rec.get(k) is not None
-            for k in ("y_actual", "obs_mass", "mj_out", "t_mean", "dli_daily", "adj_kg_sim", "orig_kg_sim")
+            for k in ("y_actual", "w_avg", "mj_out", "t_mean", "dli_daily", "adj_kg_sim", "orig_kg_sim")
         )
         if not has_useful_val:
             stats["skipped_invalid"] += 1
@@ -2372,8 +2790,8 @@ def apply_calib_records_to_periods(
 
         if rec.get("y_actual") is not None:
             out[w_idx]["obsKg"] = float(rec["y_actual"])
-        if rec.get("obs_mass") is not None:
-            out[w_idx]["obsMass"] = float(rec["obs_mass"])
+        if rec.get("w_avg") is not None or rec.get("obs_mass") is not None:
+            out[w_idx]["obsMass"] = float(rec.get("w_avg") if rec.get("w_avg") is not None else rec["obs_mass"])
         if rec.get("mj_out") is not None:
             out[w_idx]["obsMj"] = float(rec["mj_out"])
         if rec.get("t_mean") is not None:
@@ -2449,10 +2867,13 @@ def build_tabular_ml_rows(
     default_start_date: str = "2027-01-01",
     weather_ds: Optional[Dict[str, Any]] = None,
     match_stats: Optional[Dict[str, Any]] = None,
+    standards_ds: Optional[Dict[str, Any]] = None,
+    steering_ctx: Optional[Dict[Tuple[str, int], Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     """
     다중 실측 CSV(환경·수확량 로그) 레코드를 구역(zone_id)별로 그룹핑하여
-    표준 시간 키(date, year, month, iso_week, week_no)와 HTML 27개 피처(FEATURES) 순서 규격으로 변환한다.
+    표준 조인 키(zone_id, week_no, date, timestamp)와 4.6·4.8 마스터 변수코드 및
+    cold_start_standards.csv(st_*) 폴백을 반영한 ML 피처 테이블로 변환한다.
     """
     by_zone: Dict[str, List[Dict[str, Any]]] = {}
     for rec in records:
@@ -2468,9 +2889,13 @@ def build_tabular_ml_rows(
         start_dt = parse_date(str(z_recs[0]["date"])) if z_recs and z_recs[0].get("date") else parse_date(default_start_date)
         y_hist: List[float] = []
         pn_hist: List[float] = []
+        dli_hist: List[float] = []
+        temp_hist: List[float] = []
 
         for idx, r in enumerate(z_recs):
             wk = int(r.get("week_no") or (idx + 1))
+            std_row = _lookup_standard_row(standards_ds, z_name, wk)
+            st_ctx = (steering_ctx or {}).get((z_name.lower(), wk), {})
             tk = extract_time_keys(
                 raw_date=r.get("date"),
                 year=r.get("year"),
@@ -2491,7 +2916,7 @@ def build_tabular_ml_rows(
             if mj_out is None and w_mj is not None:
                 mj_out = w_mj
 
-            dli_daily = to_float(r.get("dli_daily"))
+            dli_daily = to_float(r.get("dli_daily") if r.get("dli_daily") is not None else std_row.get("st_dli_daily"))
             if dli_daily is None and mj_out is not None:
                 dli_daily = mj_out * PAR_FACTOR_DEFAULT * 0.70
             if dli_daily is None:
@@ -2503,17 +2928,23 @@ def build_tabular_ml_rows(
 
             t_mean = to_float(r.get("t_mean"))
             if t_mean is None:
-                t_mean = w_temp if w_temp is not None else env_fb["temp"]
-            t_day = to_float(r.get("t_day"), round(t_mean + 2.25, 1)) or round(t_mean + 2.25, 1)
-            t_night = to_float(r.get("t_night"), round(t_mean - 2.25, 1)) or round(t_mean - 2.25, 1)
-            dif = to_float(r.get("dif"), t_day - t_night) or (t_day - t_night)
+                t_mean = w_temp if w_temp is not None else to_float(std_row.get("st_t_mean"), env_fb["temp"])
+            if t_mean is None:
+                t_mean = env_fb["temp"]
+            dif_fb = to_float(st_ctx.get("dif"), 4.5) or 4.5
+            t_day = to_float(r.get("t_day"), round(t_mean + dif_fb / 2.0, 1)) or round(t_mean + dif_fb / 2.0, 1)
+            t_night = to_float(r.get("t_night"), round(t_mean - dif_fb / 2.0, 1)) or round(t_mean - dif_fb / 2.0, 1)
+            dif = to_float(r.get("dif"), st_ctx.get("dif") if st_ctx.get("dif") is not None else (t_day - t_night)) or (t_day - t_night)
 
             rh_mean = to_float(r.get("rh_mean"))
             if rh_mean is None:
                 rh_mean = w_rh if w_rh is not None else env_fb["rh"]
-            co2_mean = to_float(r.get("co2_mean"), env_fb["co2"]) or env_fb["co2"]
+            co2_ppm = to_float(
+                r.get("co2_ppm") if r.get("co2_ppm") is not None else r.get("co2_mean"),
+                to_float(std_row.get("st_co2_ppm"), env_fb["co2"]),
+            ) or env_fb["co2"]
 
-            phys = calc_physiology(t_mean, rh_mean, co2_mean, dif=dif, dli=dli_daily)
+            phys = calc_physiology(t_mean, rh_mean, co2_ppm, dif=dif, dli=dli_daily)
             vpd_mean = to_float(r.get("vpd_mean"), phys["vpd"]) or phys["vpd"]
             eff_w = to_float(r.get("eff_w"), DEFAULT_BASE_EFF) or DEFAULT_BASE_EFF
             sink_part = to_float(r.get("sink_part"), 1.0) or 1.0
@@ -2521,17 +2952,52 @@ def build_tabular_ml_rows(
             adj_sim = to_float(r.get("adj_kg_sim"), orig_sim * phys["ktotal"]) or 0.0
 
             y_act = to_float(r.get("y_actual"))
+            y_target_val = to_float(
+                r.get("y_target") if r.get("y_target") is not None else std_row.get("st_y_target"),
+                adj_sim,
+            ) or adj_sim
+
             ma_3 = to_float(r.get("ma_3week"))
             if ma_3 is None:
-                ma_3 = sum(y_hist[-3:]) / len(y_hist[-3:]) if y_hist else float(adj_sim)
+                ma_3 = sum(y_hist[-3:]) / len(y_hist[-3:]) if y_hist else to_float(std_row.get("st_ma_3week"), float(adj_sim)) or float(adj_sim)
 
-            pn_hist.append(dli_daily * 0.65)
-            cum_pn_8w = to_float(r.get("cum_p_n_8w"), sum(pn_hist[-8:])) or sum(pn_hist[-8:])
+            pn_daily = to_float(
+                r.get("cum_pn_daily") if r.get("cum_pn_daily") is not None else std_row.get("st_cum_pn_daily"),
+                dli_daily * 0.65,
+            ) or (dli_daily * 0.65)
+            pn_hist.append(pn_daily)
+            dli_hist.append(dli_daily)
+            temp_hist.append(t_mean)
+
+            cum_pn_raw = r.get("cum_pn_8w") if r.get("cum_pn_8w") is not None else r.get("cum_p_n_8w")
+            cum_pn_8w = to_float(
+                cum_pn_raw if cum_pn_raw is not None else std_row.get("st_cum_pn_8w"),
+                sum(pn_hist[-8:]),
+            ) or sum(pn_hist[-8:])
+            lagged_dli_7w = to_float(
+                r.get("lagged_dli_7w") if r.get("lagged_dli_7w") is not None else std_row.get("st_lagged_dli_7w"),
+                dli_hist[-8] if len(dli_hist) >= 8 else dli_hist[0],
+            ) or dli_daily
+            lagged_temp_7w = to_float(
+                r.get("lagged_temp_7w") if r.get("lagged_temp_7w") is not None else std_row.get("st_lagged_temp_7w"),
+                temp_hist[-8] if len(temp_hist) >= 8 else temp_hist[0],
+            ) or t_mean
+
             y_hist.append(y_act if y_act is not None else float(adj_sim))
 
             tr_default = clamp(0.75 + (vpd_mean - 0.95) * 0.08, 0.50, 1.00)
-            tr_ratio = to_float(r.get("tr_ratio"), tr_default) or tr_default
+            tr_raw = r.get("tr_index") if r.get("tr_index") is not None else r.get("tr_ratio")
+            if tr_raw is None:
+                tr_raw = st_ctx.get("tr_index") if st_ctx.get("tr_index") is not None else std_row.get("st_tr_index")
+            tr_index_val = to_float(tr_raw, tr_default) or tr_default
 
+            w_avg_raw = r.get("w_avg") if r.get("w_avg") is not None else r.get("obs_mass")
+            w_avg_val = to_float(
+                w_avg_raw if w_avg_raw is not None else std_row.get("st_w_avg"),
+                DEFAULT_CONFIG["mass"],
+            ) or DEFAULT_CONFIG["mass"]
+
+            ts_str = str(r.get("timestamp") or f"{wk_date}T00:00:00")
             all_out.append({
                 "zone_id": z_name,
                 "_source_file": r.get("_source_file", ""),
@@ -2539,10 +3005,13 @@ def build_tabular_ml_rows(
                 "week_no": wk,
                 "start": wk_date,
                 "date": wk_date,
+                "timestamp": ts_str,
                 "year": dt_obj.year,
                 "month": dt_obj.month,
                 "iso_week": int(iso_cal[1]),
                 "y_actual": y_act,
+                "y_target": float(y_target_val),
+                "w_avg": float(w_avg_val),
                 "orig_kg_sim": float(orig_sim),
                 "adj_kg_sim": float(adj_sim),
                 "has_harvest_potential": True,
@@ -2558,8 +3027,8 @@ def build_tabular_ml_rows(
                 "dif": float(dif),
                 "rh_mean": float(rh_mean),
                 "vpd_mean": float(vpd_mean),
-                "co2_mean": float(co2_mean),
-                "rtr": float(to_float(r.get("rtr"), phys["rtr"]) or phys["rtr"]),
+                "co2_ppm": float(co2_ppm),
+                "rtr": float(to_float(r.get("rtr") if r.get("rtr") is not None else st_ctx.get("rtr"), phys["rtr"]) or phys["rtr"]),
                 "k_vpd": float(to_float(r.get("k_vpd"), phys["kvpd"]) or phys["kvpd"]),
                 "k_temp": float(to_float(r.get("k_temp"), phys["ktemp"]) or phys["ktemp"]),
                 "k_co2": float(to_float(r.get("k_co2"), phys["kco2"]) or phys["kco2"]),
@@ -2568,9 +3037,12 @@ def build_tabular_ml_rows(
                 "dyn_lag": float(to_float(r.get("dyn_lag"), 45.0) or 45.0),
                 "sink_part": float(sink_part),
                 "ss_ratio": float(to_float(r.get("ss_ratio"), 1.0) or 1.0),
-                "fruit_load": float(to_float(r.get("fruit_load"), 1.0) or 1.0),
-                "cum_p_n_8w": float(cum_pn_8w),
-                "tr_ratio": float(tr_ratio),
+                "fruit_load": float(to_float(r.get("fruit_load") if r.get("fruit_load") is not None else std_row.get("st_fruit_load"), 1.0) or 1.0),
+                "cum_pn_8w": float(cum_pn_8w),
+                "cum_pn_daily": float(pn_daily),
+                "tr_index": float(tr_index_val),
+                "lagged_dli_7w": float(lagged_dli_7w),
+                "lagged_temp_7w": float(lagged_temp_7w),
             })
 
     return all_out
@@ -2583,21 +3055,32 @@ def build_ml_rows_from_simulation(
     sim: Dict[str, Any],
     calib_rows: List[Dict[str, Optional[float]]],
     zone_id: str = "Zone_A",
+    standards_ds: Optional[Dict[str, Any]] = None,
+    steering_ctx: Optional[Dict[Tuple[str, int], Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     harvest = sim["harvest"]
     obs_history: List[float] = []
     pn_history: List[float] = []
+    dli_history: List[float] = []
+    temp_history: List[float] = []
     rows_ml: List[Dict[str, Any]] = []
     z_clean = normalize_zone_id(zone_id, "Zone_A")
 
     for hi, h in enumerate(harvest):
         ob = calib_rows[hi] if hi < len(calib_rows) else {}
         y_actual = to_float(ob.get("obsKg")) if isinstance(ob, dict) else None
+        wk_no = int(h["week"])
+        std_row = _lookup_standard_row(standards_ds, z_clean, wk_no)
+        st_ctx = (steering_ctx or {}).get((z_clean.lower(), wk_no), {})
 
         ma_3 = sum(obs_history[-3:]) / len(obs_history[-3:]) if obs_history else float(h["adjKg"])
-        pn_week = float(h["dli_daily"]) * 0.65
-        pn_history.append(pn_week)
+        pn_daily = float(h["dli_daily"]) * 0.65
+        pn_history.append(pn_daily)
+        dli_history.append(float(h["dli_daily"]))
+        temp_history.append(float(h["t_mean"]))
         cum_pn_8w = sum(pn_history[-8:])
+        lagged_dli_7w = dli_history[-8] if len(dli_history) >= 8 else dli_history[0]
+        lagged_temp_7w = temp_history[-8] if len(temp_history) >= 8 else temp_history[0]
 
         # 과거 실측치가 있으면 이동평균 이력에 반영, 없으면 물리 모델 기반 값으로 연속성 유지
         obs_history.append(y_actual if y_actual is not None else float(h["adjKg"]))
@@ -2605,21 +3088,33 @@ def build_ml_rows_from_simulation(
         has_harvest_potential = (float(h["adjKg"]) > 1e-6) or (float(h["origKg"]) > 1e-6) or (y_actual is not None)
         dt_at: date = h["at"]
         iso_cal = dt_at.isocalendar()
+        w_avg_obs = to_float(ob.get("obsMass")) if isinstance(ob, dict) else None
+        w_avg_val = w_avg_obs if w_avg_obs is not None else float(h.get("predMass", DEFAULT_CONFIG["mass"]) or DEFAULT_CONFIG["mass"])
+        y_target_val = to_float(std_row.get("st_y_target"), float(h["adjKg"])) or float(h["adjKg"])
+        tr_default = clamp(0.75 + (float(h["vpd_mean"]) - 0.95) * 0.08, 0.50, 1.00)
+        tr_index_val = to_float(
+            st_ctx.get("tr_index") if st_ctx.get("tr_index") is not None else std_row.get("st_tr_index"),
+            tr_default,
+        ) or tr_default
+        co2_val = float(h.get("co2_ppm", h.get("co2_mean", 400.0)))
 
         rows_ml.append({
             "zone_id": z_clean,
-            "week": int(h["week"]),
-            "week_no": int(h["week"]),
+            "week": wk_no,
+            "week_no": wk_no,
             "start": dt_at.isoformat(),
             "date": dt_at.isoformat(),
+            "timestamp": f"{dt_at.isoformat()}T00:00:00",
             "year": dt_at.year,
             "month": dt_at.month,
             "iso_week": int(iso_cal[1]),
             "y_actual": y_actual,
+            "y_target": float(y_target_val),
+            "w_avg": float(w_avg_val),
             "orig_kg_sim": float(h["origKg"]),
             "adj_kg_sim": float(h["adjKg"]),
             "has_harvest_potential": has_harvest_potential,
-            # HTML-동기화 피처
+            # HTML-동기화 + 4.6·4.8 피처
             "ma_3week": float(ma_3),
             "dli_daily": float(h["dli_daily"]),
             "nat_dli": float(h["nat_dli"]),
@@ -2629,11 +3124,11 @@ def build_ml_rows_from_simulation(
             "t_day": float(h["t_day"]),
             "t_night": float(h["t_night"]),
             "t_mean": float(h["t_mean"]),
-            "dif": float(h["dif"]),
+            "dif": float(to_float(st_ctx.get("dif"), h["dif"]) or h["dif"]),
             "rh_mean": float(h["rh_mean"]),
             "vpd_mean": float(h["vpd_mean"]),
-            "co2_mean": float(h["co2_mean"]),
-            "rtr": float(h["rtr"]),
+            "co2_ppm": co2_val,
+            "rtr": float(to_float(st_ctx.get("rtr"), h["rtr"]) or h["rtr"]),
             "k_vpd": float(h["k_vpd"]),
             "k_temp": float(h["k_temp"]),
             "k_co2": float(h["k_co2"]),
@@ -2643,8 +3138,11 @@ def build_ml_rows_from_simulation(
             "sink_part": float(h["avgSink"]),
             "ss_ratio": float(h["ss_ratio"]),
             "fruit_load": float(h["fruit_load"]),
-            "cum_p_n_8w": float(cum_pn_8w),
-            "tr_ratio": float(clamp(0.75 + (float(h["vpd_mean"]) - 0.95) * 0.08, 0.50, 1.00)),
+            "cum_pn_8w": float(cum_pn_8w),
+            "cum_pn_daily": float(pn_daily),
+            "tr_index": float(tr_index_val),
+            "lagged_dli_7w": float(lagged_dli_7w),
+            "lagged_temp_7w": float(lagged_temp_7w),
         })
 
     return rows_ml
@@ -2655,8 +3153,9 @@ def load_legacy_tabular_records(
     csv_path: str = "raw_yield_source.csv",
     zone_id: str = "Zone_A",
     season_start_date: str = "2026-09-01",
+    standards_ds: Optional[Dict[str, Any]] = None,
 ) -> Tuple[List[Dict[str, Any]], str]:
-    """기존 SQLite DB 또는 raw_yield_source.csv를 로드하고 누락된 HTML 생리 피처를 보완"""
+    """기존 SQLite DB 또는 raw_yield_source.csv를 로드하고 누락된 HTML/4.6·4.8 피처를 보완"""
     raw_records: List[Dict[str, Any]] = []
     src_name = ""
 
@@ -2688,15 +3187,18 @@ def load_legacy_tabular_records(
     start_dt = parse_date(season_start_date)
     y_hist: List[float] = []
     pn_hist: List[float] = []
+    dli_hist: List[float] = []
+    temp_hist: List[float] = []
     out: List[Dict[str, Any]] = []
 
     for idx, r in enumerate(zone_rows):
         wk = int(to_float(r.get("week_no") or r.get("week"), idx + 1) or (idx + 1))
-        wk_date = (start_dt + timedelta(days=max(wk - 1, 0) * 7)).isoformat()
-        y_act = to_float(r.get(TARGET) or r.get("obsKg"))
+        std_row = _lookup_standard_row(standards_ds, zone_id, wk)
+        wk_date = str(r.get("date") or (start_dt + timedelta(days=max(wk - 1, 0) * 7)).isoformat())
+        y_act = to_float(r.get(TARGET) or r.get("obsKg") or r.get("obs_kg"))
 
         mj_out = to_float(r.get("rad_mj") or r.get("mj_out"))
-        dli_daily = to_float(r.get("dli_daily") or r.get("dli") or r.get("solar_dli"))
+        dli_daily = to_float(r.get("dli_daily") or r.get("dli") or r.get("solar_dli") or std_row.get("st_dli_daily"))
         if dli_daily is None and mj_out is not None:
             dli_daily = mj_out * PAR_FACTOR_DEFAULT * 0.70
         if dli_daily is None:
@@ -2704,14 +3206,17 @@ def load_legacy_tabular_records(
         if mj_out is None:
             mj_out = dli_daily / (PAR_FACTOR_DEFAULT * 0.70)
 
-        t_mean = to_float(r.get("t_mean") or r.get("T24"), 21.5) or 21.5
+        t_mean = to_float(
+            r.get("t_mean") or r.get("t_avg") or r.get("temp_mean") or r.get("T24") or std_row.get("st_t_mean"),
+            21.5,
+        ) or 21.5
         t_day = to_float(r.get("t_day"), round(t_mean + 2.25, 1)) or round(t_mean + 2.25, 1)
         t_night = to_float(r.get("t_night"), round(t_mean - 2.25, 1)) or round(t_mean - 2.25, 1)
-        dif = to_float(r.get("dif"), t_day - t_night) or (t_day - t_night)
+        dif = to_float(r.get("dif") or r.get("dif_temp"), t_day - t_night) or (t_day - t_night)
         rh_mean = to_float(r.get("rh_mean") or r.get("rh"), 72.0) or 72.0
-        co2_mean = to_float(r.get("co2_mean") or r.get("co2"), 600.0) or 600.0
+        co2_ppm = to_float(r.get("co2_ppm") or r.get("co2_mean") or r.get("co2") or std_row.get("st_co2_ppm"), 600.0) or 600.0
 
-        phys = calc_physiology(t_mean, rh_mean, co2_mean, dif=dif, dli=dli_daily)
+        phys = calc_physiology(t_mean, rh_mean, co2_ppm, dif=dif, dli=dli_daily)
         vpd_mean = to_float(r.get("vpd_mean"), phys["vpd"]) or phys["vpd"]
         eff_w = to_float(r.get("eff_w"), DEFAULT_BASE_EFF) or DEFAULT_BASE_EFF
         sink_part = to_float(r.get("sink_part"), 1.0) or 1.0
@@ -2722,17 +3227,39 @@ def load_legacy_tabular_records(
         if ma_3 is None:
             ma_3 = sum(y_hist[-3:]) / len(y_hist[-3:]) if y_hist else 0.0
 
-        pn_hist.append(dli_daily * 0.65)
-        cum_pn_8w = to_float(r.get("cum_p_n_8w"), sum(pn_hist[-8:])) or sum(pn_hist[-8:])
+        pn_daily = to_float(r.get("cum_pn_daily") or std_row.get("st_cum_pn_daily"), dli_daily * 0.65) or (dli_daily * 0.65)
+        pn_hist.append(pn_daily)
+        dli_hist.append(dli_daily)
+        temp_hist.append(t_mean)
+        cum_pn_8w = to_float(
+            r.get("cum_pn_8w") if r.get("cum_pn_8w") is not None else r.get("cum_p_n_8w"),
+            sum(pn_hist[-8:]),
+        ) or sum(pn_hist[-8:])
+        lagged_dli_7w = to_float(r.get("lagged_dli_7w") or std_row.get("st_lagged_dli_7w"), dli_hist[-8] if len(dli_hist) >= 8 else dli_hist[0]) or dli_daily
+        lagged_temp_7w = to_float(r.get("lagged_temp_7w") or std_row.get("st_lagged_temp_7w"), temp_hist[-8] if len(temp_hist) >= 8 else temp_hist[0]) or t_mean
         if y_act is not None:
             y_hist.append(y_act)
 
+        w_avg_val = to_float(
+            r.get("w_avg") or r.get("fruit_weight_avg") or r.get("avg_fruit_weight") or r.get("obs_mass") or std_row.get("st_w_avg"),
+            DEFAULT_CONFIG["mass"],
+        ) or DEFAULT_CONFIG["mass"]
+        tr_idx_val = to_float(
+            r.get("tr_index") if r.get("tr_index") is not None else r.get("tr_ratio"),
+            to_float(std_row.get("st_tr_index"), 0.75),
+        ) or 0.75
+        y_target_val = to_float(r.get("y_target") or std_row.get("st_y_target"), adj_sim) or adj_sim
+
         out.append({
+            "zone_id": normalize_zone_id(zone_id, "Zone_A"),
             "week": wk,
             "week_no": wk,
-            "start": str(r.get("date") or wk_date),
-            "date": str(r.get("date") or wk_date),
+            "start": wk_date,
+            "date": wk_date,
+            "timestamp": str(r.get("timestamp") or f"{wk_date}T00:00:00"),
             "y_actual": y_act,
+            "y_target": float(y_target_val),
+            "w_avg": float(w_avg_val),
             "orig_kg_sim": float(orig_sim),
             "adj_kg_sim": float(adj_sim),
             "has_harvest_potential": True,
@@ -2748,7 +3275,7 @@ def load_legacy_tabular_records(
             "dif": float(dif),
             "rh_mean": float(rh_mean),
             "vpd_mean": float(vpd_mean),
-            "co2_mean": float(co2_mean),
+            "co2_ppm": float(co2_ppm),
             "rtr": float(phys["rtr"]),
             "k_vpd": float(phys["kvpd"]),
             "k_temp": float(phys["ktemp"]),
@@ -2758,9 +3285,12 @@ def load_legacy_tabular_records(
             "dyn_lag": float(to_float(r.get("dyn_lag"), 45.0) or 45.0),
             "sink_part": float(sink_part),
             "ss_ratio": float(to_float(r.get("ss_ratio"), 1.0) or 1.0),
-            "fruit_load": float(to_float(r.get("fruit_load"), 1.0) or 1.0),
-            "cum_p_n_8w": float(cum_pn_8w),
-            "tr_ratio": float(to_float(r.get("tr_ratio"), 0.75) or 0.75),
+            "fruit_load": float(to_float(r.get("fruit_load") or std_row.get("st_fruit_load"), 1.0) or 1.0),
+            "cum_pn_8w": float(cum_pn_8w),
+            "cum_pn_daily": float(pn_daily),
+            "tr_index": float(tr_idx_val),
+            "lagged_dli_7w": float(lagged_dli_7w),
+            "lagged_temp_7w": float(lagged_temp_7w),
         })
 
     return out, src_name
@@ -2908,37 +3438,49 @@ def _build_rf_model_fn(
     X_sub: List[List[float]],
     y_sub: List[float],
     max_bound: float,
+    features_used: Optional[List[str]] = None,
+    rf_hyper: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Callable[[List[List[float]]], List[float]], str, str]:
+    feats = features_used or FEATURES
+    hp = rf_hyper or {}
     n = len(X_sub)
-    leaf_sz = max(1, min(2, n // 2))
+    leaf_max = int(hp.get("min_samples_leaf_max", 2))
+    leaf_sz = max(1, min(leaf_max, n // 2))
+    n_est = int(hp.get("n_estimators", 200))
+    m_depth = int(hp.get("max_depth", 6))
+    r_state = int(hp.get("random_state", 42))
+
     use_sklearn = SklearnRandomForestRegressor is not None and pd is not None and np is not None
     if use_sklearn:
-        X_df = pd.DataFrame(X_sub, columns=FEATURES).fillna(0.0)
+        X_df = pd.DataFrame(X_sub, columns=feats).fillna(0.0)
         y_ser = pd.Series(y_sub, dtype=float)
         rf = SklearnRandomForestRegressor(
-            n_estimators=200,
-            max_depth=6,
+            n_estimators=n_est,
+            max_depth=m_depth,
             min_samples_leaf=leaf_sz,
-            random_state=42,
+            random_state=r_state,
         )
         rf.fit(X_df, y_ser)
 
         def predict_batch(rows_x: List[List[float]]) -> List[float]:
-            q_df = pd.DataFrame(rows_x, columns=FEATURES).fillna(0.0)
+            q_df = pd.DataFrame(rows_x, columns=feats).fillna(0.0)
             preds = rf.predict(q_df)
             return [_clip_ml_pred(float(v), max_bound) for v in preds]
 
         return (
             predict_batch,
             "RandomForestRegressor (HTML-Physics Sync)",
-            f"n_estimators=200, max_depth=6, min_samples_leaf={leaf_sz}",
+            f"n_estimators={n_est}, max_depth={m_depth}, min_samples_leaf={leaf_sz}",
         )
 
+    pure_hp = hp.get("pure_py_fallback") or {}
+    pure_n = int(pure_hp.get("n_estimators", 80))
+    pure_d = int(pure_hp.get("max_depth", 5))
     rf_pure = PureRandomForestRegressor(
-        n_estimators=80,
-        max_depth=5,
+        n_estimators=pure_n,
+        max_depth=pure_d,
         min_samples_leaf=leaf_sz,
-        random_state=42,
+        random_state=r_state,
     )
     rf_pure.fit(X_sub, y_sub)
 
@@ -2949,7 +3491,7 @@ def _build_rf_model_fn(
     return (
         predict_batch_pure,
         "RandomForestRegressor-PurePy (HTML-Physics Sync)",
-        f"PurePy Bagging(n=80, max_depth=5, min_samples_leaf={leaf_sz})",
+        f"PurePy Bagging(n={pure_n}, max_depth={pure_d}, min_samples_leaf={leaf_sz})",
     )
 
 
@@ -2958,7 +3500,11 @@ def _build_hgb_model_fn(
     y_sub: List[float],
     max_bound: float,
     min_safe_samples: int = MIN_HGB_SAFE_SAMPLES,
+    features_used: Optional[List[str]] = None,
+    hgb_hyper: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Optional[Callable[[List[List[float]]], List[float]]], str, str]:
+    feats = features_used or FEATURES
+    hp = hgb_hyper or {}
     n = len(X_sub)
     if SklearnHistGradientBoostingRegressor is None or pd is None or np is None:
         return (
@@ -2973,28 +3519,38 @@ def _build_hgb_model_fn(
             f"소표본 안전장치 적용 (샘플 {n}건 < 최소 {min_safe_samples}건 -> RF 폴백)",
         )
 
-    # 소표본(6~19건) 구간에서는 과적합/발산·상수 예측(기본 min_samples_leaf=20) 방지를 위해 얕은 트리 + L2 정규화 적용
-    if n < 20:
-        max_iter = 60
-        learning_rate = 0.06
-        max_depth = 3
-        max_leaf_nodes = 7
-        min_samples_leaf = max(2, min(5, n // 3))
-        l2_reg = 2.0
-        max_bins = min(64, max(8, n * 2))
-        regime_note = f"소표본 안전 정규화(n={n}, depth=3, leaf={min_samples_leaf}, l2=2.0)"
+    small_thr = int(hp.get("small_sample_threshold", 20))
+    r_state = int(hp.get("random_state", 42))
+    # 소표본 구간에서는 과적합/발산·상수 예측(기본 min_samples_leaf=20) 방지를 위해 얕은 트리 + L2 정규화 적용
+    if n < small_thr:
+        cfg_s = hp.get("small_sample") or {}
+        max_iter = int(cfg_s.get("max_iter", 60))
+        learning_rate = float(cfg_s.get("learning_rate", 0.06))
+        max_depth = int(cfg_s.get("max_depth", 3))
+        max_leaf_nodes = int(cfg_s.get("max_leaf_nodes", 7))
+        min_samples_leaf = max(
+            int(cfg_s.get("min_samples_leaf_min", 2)),
+            min(int(cfg_s.get("min_samples_leaf_max", 5)), n // 3),
+        )
+        l2_reg = float(cfg_s.get("l2_regularization", 2.0))
+        max_bins = min(int(cfg_s.get("max_bins_max", 64)), max(8, n * 2))
+        regime_note = f"소표본 안전 정규화(n={n}, depth={max_depth}, leaf={min_samples_leaf}, l2={l2_reg})"
     else:
-        max_iter = 120
-        learning_rate = 0.06
-        max_depth = 4
-        max_leaf_nodes = 15
-        min_samples_leaf = max(3, min(10, n // 5))
-        l2_reg = 1.0
-        max_bins = min(128, max(16, n * 2))
-        regime_note = f"표준 정규화(n={n}, depth=4, leaf={min_samples_leaf}, l2=1.0)"
+        cfg_l = hp.get("standard") or {}
+        max_iter = int(cfg_l.get("max_iter", 120))
+        learning_rate = float(cfg_l.get("learning_rate", 0.06))
+        max_depth = int(cfg_l.get("max_depth", 4))
+        max_leaf_nodes = int(cfg_l.get("max_leaf_nodes", 15))
+        min_samples_leaf = max(
+            int(cfg_l.get("min_samples_leaf_min", 3)),
+            min(int(cfg_l.get("min_samples_leaf_max", 10)), n // 5),
+        )
+        l2_reg = float(cfg_l.get("l2_regularization", 1.0))
+        max_bins = min(int(cfg_l.get("max_bins_max", 128)), max(16, n * 2))
+        regime_note = f"표준 정규화(n={n}, depth={max_depth}, leaf={min_samples_leaf}, l2={l2_reg})"
 
     try:
-        X_df = pd.DataFrame(X_sub, columns=FEATURES).fillna(0.0)
+        X_df = pd.DataFrame(X_sub, columns=feats).fillna(0.0)
         y_ser = pd.Series(y_sub, dtype=float)
         hgb = SklearnHistGradientBoostingRegressor(
             max_iter=max_iter,
@@ -3005,12 +3561,12 @@ def _build_hgb_model_fn(
             l2_regularization=l2_reg,
             max_bins=max_bins,
             early_stopping=False,
-            random_state=42,
+            random_state=r_state,
         )
         hgb.fit(X_df, y_ser)
 
         def predict_batch(rows_x: List[List[float]]) -> List[float]:
-            q_df = pd.DataFrame(rows_x, columns=FEATURES).fillna(0.0)
+            q_df = pd.DataFrame(rows_x, columns=feats).fillna(0.0)
             preds = hgb.predict(q_df)
             return [_clip_ml_pred(float(v), max_bound) for v in preds]
 
@@ -3049,7 +3605,9 @@ def _rollout_timeline_predictions(
     obs_target: List[Dict[str, Any]],
     resolved_base_week: int,
     predict_batch_fn: Callable[[List[List[float]]], List[float]],
+    features_used: Optional[List[str]] = None,
 ) -> Tuple[List[float], float, float, float, int]:
+    feats = features_used or FEATURES
     last_train = train_rows[-1]
     history_y = [float(r["y_actual"]) for r in (train_target if train_target else train_rows)]
     y_hats: List[float] = []
@@ -3057,23 +3615,25 @@ def _rollout_timeline_predictions(
     obs_y_pred: List[float] = []
 
     def predict_one(feat_map: Dict[str, float]) -> float:
-        return float(predict_batch_fn([[feat_map[f] for f in FEATURES]])[0])
+        return float(predict_batch_fn([[feat_map[f] for f in feats]])[0])
 
     for r in rows_ml:
         wk = int(r["week"])
         if not r.get("has_harvest_potential", True) and r["y_actual"] is None:
             y_hat = 0.0
         elif wk <= resolved_base_week or not obs_target:
-            feat_map = {f: float(r.get(f, 0.0) or 0.0) for f in FEATURES}
+            feat_map = {f: float(r.get(f, 0.0) or 0.0) for f in feats}
             y_hat = max(0.0, predict_one(feat_map))
         else:
             steps = wk - resolved_base_week
             decay = math.exp(-0.25 * steps)
             ma3 = sum(history_y[-3:]) / len(history_y[-3:]) if history_y else float(r["adj_kg_sim"])
-            feat_map = {f: float(r.get(f, 0.0) or 0.0) for f in FEATURES}
-            feat_map["ma_3week"] = ma3
+            feat_map = {f: float(r.get(f, 0.0) or 0.0) for f in feats}
+            if "ma_3week" in feat_map:
+                feat_map["ma_3week"] = ma3
             for blend_col in ("dli_daily", "t_mean", "vpd_mean"):
-                feat_map[blend_col] = float(r[blend_col]) * (1.0 - 0.35 * decay) + float(last_train[blend_col]) * (0.35 * decay)
+                if blend_col in feat_map and blend_col in last_train:
+                    feat_map[blend_col] = float(r[blend_col]) * (1.0 - 0.35 * decay) + float(last_train[blend_col]) * (0.35 * decay)
             y_hat = max(0.0, predict_one(feat_map))
             history_y.append(y_hat)
 
@@ -3087,7 +3647,7 @@ def _rollout_timeline_predictions(
         mae, rmse, bias = _compute_regression_metrics(obs_y_true, obs_y_pred)
         eval_cnt = len(obs_y_true)
     else:
-        tr_x = [[float(tr_r.get(f, 0.0) or 0.0) for f in FEATURES] for tr_r in train_rows]
+        tr_x = [[float(tr_r.get(f, 0.0) or 0.0) for f in feats] for tr_r in train_rows]
         tr_y = [float(tr_r["y_actual"]) for tr_r in train_rows]
         tr_pred = predict_batch_fn(tr_x)
         mae, rmse, bias = _compute_regression_metrics(tr_y, tr_pred)
@@ -3103,12 +3663,20 @@ def fit_and_predict_ml(
     extra_train_rows: Optional[List[Dict[str, Any]]] = None,
     model_choice: str = DEFAULT_MODEL_CHOICE,
     select_metric: str = DEFAULT_SELECT_METRIC,
+    registry: Optional[Dict[str, Any]] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """
     실측 주차(+ 다중 폴더의 타 구역/타 시점 학습 데이터)로 RandomForestRegressor 및
     HistGradientBoostingRegressor를 비교 학습한 뒤 검증 오차(MAE/RMSE) 또는 사용자 지정 기준으로
-    대표 모델을 선택하고 전체 작기(과거 적합 + 미래 순차 롤아웃) 예측 및 오차 지표를 산출한다.
+    대표 모델을 선택하고 전체 작기(과거 적합 + 단기 3~4주 및 시즌 전체 롤아웃) 예측 및 오차 지표를 산출한다.
     """
+    reg = registry or default_yield_model_registry()
+    features_used = list(reg.get("features_order") or FEATURES)
+    holdout_cfg = reg.get("holdout_window") or {}
+    hyper_cfg = reg.get("hyperparameters") or {}
+    rf_hyper = hyper_cfg.get("RandomForestRegressor") or {}
+    hgb_hyper = hyper_cfg.get("HistGradientBoostingRegressor") or {}
+
     obs_target = [r for r in rows_ml if r["y_actual"] is not None]
     extra_obs = [r for r in (extra_train_rows or []) if r.get("y_actual") is not None]
     if not obs_target and not extra_obs:
@@ -3136,23 +3704,33 @@ def fit_and_predict_ml(
     if sel_metric not in SUPPORTED_SELECT_METRICS:
         sel_metric = DEFAULT_SELECT_METRIC
 
-    X_train_list = [[float(it.get(f, 0.0) or 0.0) for f in FEATURES] for it in train_rows]
+    X_train_list = [[float(it.get(f, 0.0) or 0.0) for f in features_used] for it in train_rows]
     y_train_list = [float(r["y_actual"]) for r in train_rows]
     n_train = len(train_rows)
     max_y_train = max(y_train_list) if y_train_list else 0.0
     max_pred_bound = max(max_y_train * 1.65, max_y_train + 1.5) if max_y_train > 0.0 else 10.0
 
+    min_hgb_safe = int(holdout_cfg.get("min_hgb_safe_samples", hgb_hyper.get("min_safe_samples", MIN_HGB_SAFE_SAMPLES)))
+    cv_seed = int(holdout_cfg.get("random_state", 42))
+    small_cv_thr = int(holdout_cfg.get("small_sample_cv_threshold", 10))
+    cv_small_k = int(holdout_cfg.get("cv_folds_small", 3))
+    cv_std_k = int(holdout_cfg.get("cv_folds_standard", 5))
+    short_horizon = max(3, int(holdout_cfg.get("short_term_horizon_weeks", 4)))
+
     # 1) 두 모델 전체 학습셋 학습 + 소표본 안전장치 체크
-    rf_predict_fn, rf_name, rf_note = _build_rf_model_fn(X_train_list, y_train_list, max_pred_bound)
+    rf_predict_fn, rf_name, rf_note = _build_rf_model_fn(
+        X_train_list, y_train_list, max_pred_bound, features_used=features_used, rf_hyper=rf_hyper
+    )
     hgb_predict_fn, hgb_name, hgb_note = _build_hgb_model_fn(
-        X_train_list, y_train_list, max_pred_bound, min_safe_samples=MIN_HGB_SAFE_SAMPLES
+        X_train_list, y_train_list, max_pred_bound,
+        min_safe_samples=min_hgb_safe, features_used=features_used, hgb_hyper=hgb_hyper,
     )
 
     # 2) 교차검증(K-Fold OOF) 오차 산출
     cv_splits: List[Tuple[List[int], List[int]]] = []
     if n_train >= 4:
-        k_folds = 3 if n_train < 10 else 5
-        cv_splits = _make_kfold_indices(n_train, k_folds, seed=42)
+        k_folds = cv_small_k if n_train < small_cv_thr else cv_std_k
+        cv_splits = _make_kfold_indices(n_train, k_folds, seed=cv_seed)
 
     # RF 검증 오차
     if cv_splits:
@@ -3163,6 +3741,8 @@ def fit_and_predict_ml(
                 [X_train_list[i] for i in tr_idx],
                 [y_train_list[i] for i in tr_idx],
                 max_pred_bound,
+                features_used=features_used,
+                rf_hyper=rf_hyper,
             )
             preds_va = fold_fn([X_train_list[i] for i in va_idx])
             rf_oof_true.extend(y_train_list[i] for i in va_idx)
@@ -3176,7 +3756,7 @@ def fit_and_predict_ml(
 
     # RF 타임라인 롤아웃
     rf_preds, rf_mae, rf_rmse, rf_bias, obs_eval_cnt = _rollout_timeline_predictions(
-        rows_ml, train_rows, train_target, obs_target, resolved_base_week, rf_predict_fn
+        rows_ml, train_rows, train_target, obs_target, resolved_base_week, rf_predict_fn, features_used=features_used
     )
 
     # HGB 검증 오차 & 타임라인 롤아웃
@@ -3201,6 +3781,8 @@ def fit_and_predict_ml(
                     [y_train_list[i] for i in tr_idx],
                     max_pred_bound,
                     min_safe_samples=4,
+                    features_used=features_used,
+                    hgb_hyper=hgb_hyper,
                 )
                 if fold_hgb_fn is None:
                     hgb_cv_ok = False
@@ -3221,7 +3803,7 @@ def fit_and_predict_ml(
             hgb_eval_method = "학습셋 적합(초소표본)"
 
         hgb_preds, hgb_mae, hgb_rmse, hgb_bias, _ = _rollout_timeline_predictions(
-            rows_ml, train_rows, train_target, obs_target, resolved_base_week, hgb_predict_fn
+            rows_ml, train_rows, train_target, obs_target, resolved_base_week, hgb_predict_fn, features_used=features_used
         )
 
     # 3) 대표 모델 선택 로직
@@ -3264,6 +3846,20 @@ def fit_and_predict_ml(
     selected_bias = hgb_bias if (selected_key == "hgb" and hgb_bias is not None) else rf_bias
     selected_cv_mae = hgb_cv_mae if (selected_key == "hgb" and hgb_cv_mae is not None) else rf_cv_mae
     selected_cv_rmse = hgb_cv_rmse if (selected_key == "hgb" and hgb_cv_rmse is not None) else rf_cv_rmse
+    selected_fn = hgb_predict_fn if (selected_key == "hgb" and hgb_predict_fn is not None) else rf_predict_fn
+
+    # bias_factor 계산 (실측 / 생리보정 시뮬레이션 비율 또는 예측 보정계수)
+    obs_pairs = [
+        (float(r["y_actual"]), float(r["adj_kg_sim"]))
+        for r in train_rows
+        if r.get("y_actual") is not None and float(r.get("adj_kg_sim") or 0.0) > 0.05
+    ]
+    if obs_pairs:
+        sum_obs = sum(a for a, _ in obs_pairs)
+        sum_sim = sum(b for _, b in obs_pairs)
+        bias_factor = round(clamp(sum_obs / max(sum_sim, 1e-6), 0.50, 1.80), 4)
+    else:
+        bias_factor = 1.0
 
     predictions: List[Dict[str, Any]] = []
     for idx, r in enumerate(rows_ml):
@@ -3272,26 +3868,120 @@ def fit_and_predict_ml(
         y_rf_round = rf_preds[idx]
         y_hgb_round = hgb_preds[idx] if hgb_preds is not None else None
         y_act = r["y_actual"]
+        y_target_v = float(r.get("y_target", r["adj_kg_sim"]) or r["adj_kg_sim"])
+        ref_val = float(y_act) if y_act is not None else y_hat_round
+        swing_delta = round(ref_val - y_target_v, 4)
+        swing_idx = round((ref_val - y_target_v) / max(y_target_v, 0.1), 4) if y_target_v > 0.05 else 0.0
+
+        future_slice = selected_preds[idx + 1 : idx + 1 + short_horizon]
+        y_pred_3_4w = round(sum(future_slice) / len(future_slice), 3) if future_slice else y_hat_round
+
         tk_row = extract_time_keys(raw_date=r.get("date"), week_no=wk)
         predictions.append({
+            "zone_id": r.get("zone_id", "Zone_A"),
             "week": wk,
             "week_no": wk,
             "start": r["start"],
             "date": r["date"],
+            "timestamp": r.get("timestamp") or f"{r['date']}T00:00:00",
             "year": r.get("year") or tk_row.get("year"),
             "month": r.get("month") or tk_row.get("month"),
             "iso_week": r.get("iso_week") or tk_row.get("iso_week"),
             "y_pred": y_hat_round,
             "pred": y_hat_round,
             "yield": y_hat_round,
+            "y_pred_3_4w": y_pred_3_4w,
             "y_pred_rf": y_rf_round,
             "y_pred_hgb": y_hgb_round,
             "y_actual": round(float(y_act), 3) if y_act is not None else None,
+            "y_target": round(y_target_v, 3),
             "orig_kg": round(float(r["orig_kg_sim"]), 3),
             "adj_kg": round(float(r["adj_kg_sim"]), 3),
+            "w_avg": round(float(r.get("w_avg", DEFAULT_CONFIG["mass"])), 2),
+            "t_mean": round(float(r.get("t_mean", 21.0)), 2),
+            "co2_ppm": round(float(r.get("co2_ppm", 400.0)), 1),
+            "dli_daily": round(float(r.get("dli_daily", 0.0)), 3),
+            "cum_pn_8w": round(float(r.get("cum_pn_8w", 0.0)), 3),
+            "cum_pn_daily": round(float(r.get("cum_pn_daily", 0.0)), 3),
+            "tr_index": round(float(r.get("tr_index", 0.75)), 3),
+            "lagged_dli_7w": round(float(r.get("lagged_dli_7w", 0.0)), 3),
+            "lagged_temp_7w": round(float(r.get("lagged_temp_7w", 21.0)), 2),
+            "ma_3week": round(float(r.get("ma_3week", 0.0)), 3),
+            "yield_swing_delta": swing_delta,
+            "swing_index": swing_idx,
             "k_total": round(float(r["k_total"]), 4),
             "dyn_lag": round(float(r["dyn_lag"]), 1),
         })
+
+    # 단기 3~4주 예측(short_term_forecast): base_week 이후 1~4주 슬라이스 또는 부족 시 롤아웃 보완
+    short_term_forecast = [
+        dict(p) for p in predictions if resolved_base_week < int(p["week_no"]) <= resolved_base_week + short_horizon
+    ]
+    if len(short_term_forecast) < short_horizon and rows_ml:
+        last_row = dict(rows_ml[-1])
+        last_dt = parse_date(str(last_row.get("date") or "2027-01-01"))
+        hist_ext = list(selected_preds[-3:]) if selected_preds else [0.0]
+        existing_wks = {int(x["week_no"]) for x in short_term_forecast}
+        for step_k in range(1, short_horizon + 1):
+            target_wk = resolved_base_week + step_k
+            if target_wk in existing_wks:
+                continue
+            ext_dt = last_dt + timedelta(days=7 * (target_wk - int(last_row["week"])))
+            ext_feat = {f: float(last_row.get(f, 0.0) or 0.0) for f in features_used}
+            if "ma_3week" in ext_feat:
+                ext_feat["ma_3week"] = sum(hist_ext[-3:]) / len(hist_ext[-3:])
+            y_ext = round(max(0.0, float(selected_fn([[ext_feat[f] for f in features_used]])[0])), 3)
+            hist_ext.append(y_ext)
+            y_targ_ext = round(float(last_row.get("y_target", last_row.get("adj_kg_sim", y_ext)) or y_ext), 3)
+            iso_ext = ext_dt.isocalendar()
+            short_term_forecast.append({
+                "zone_id": last_row.get("zone_id", "Zone_A"),
+                "week": target_wk,
+                "week_no": target_wk,
+                "start": ext_dt.isoformat(),
+                "date": ext_dt.isoformat(),
+                "timestamp": f"{ext_dt.isoformat()}T00:00:00",
+                "year": ext_dt.year,
+                "month": ext_dt.month,
+                "iso_week": int(iso_ext[1]),
+                "y_pred": y_ext,
+                "pred": y_ext,
+                "yield": y_ext,
+                "y_pred_3_4w": y_ext,
+                "y_actual": None,
+                "y_target": y_targ_ext,
+                "w_avg": round(float(last_row.get("w_avg", DEFAULT_CONFIG["mass"])), 2),
+                "t_mean": round(float(last_row.get("t_mean", 21.0)), 2),
+                "co2_ppm": round(float(last_row.get("co2_ppm", 400.0)), 1),
+                "dli_daily": round(float(last_row.get("dli_daily", 0.0)), 3),
+                "cum_pn_8w": round(float(last_row.get("cum_pn_8w", 0.0)), 3),
+                "cum_pn_daily": round(float(last_row.get("cum_pn_daily", 0.0)), 3),
+                "tr_index": round(float(last_row.get("tr_index", 0.75)), 3),
+                "lagged_dli_7w": round(float(last_row.get("lagged_dli_7w", 0.0)), 3),
+                "lagged_temp_7w": round(float(last_row.get("lagged_temp_7w", 21.0)), 2),
+                "ma_3week": round(ext_feat.get("ma_3week", y_ext), 3),
+                "yield_swing_delta": round(y_ext - y_targ_ext, 4),
+                "swing_index": round((y_ext - y_targ_ext) / max(y_targ_ext, 0.1), 4) if y_targ_ext > 0.05 else 0.0,
+            })
+
+    season_summary = {
+        "zone_id": str(rows_ml[0].get("zone_id", "Zone_A")) if rows_ml else "Zone_A",
+        "crop_start": str(predictions[0]["date"]) if predictions else "",
+        "harvest_end": str(predictions[-1]["date"]) if predictions else "",
+        "total_weeks": len(predictions),
+        "observed_weeks": obs_eval_cnt,
+        "total_y_pred_kg_m2": round(sum(float(p["y_pred"]) for p in predictions), 3),
+        "total_y_target_kg_m2": round(sum(float(p["y_target"]) for p in predictions), 3),
+        "total_adj_sim_kg_m2": round(sum(float(p["adj_kg"]) for p in predictions), 3),
+        "total_orig_sim_kg_m2": round(sum(float(p["orig_kg"]) for p in predictions), 3),
+        "season_yield_swing_delta": round(sum(float(p["yield_swing_delta"]) for p in predictions), 3),
+        "mean_swing_index": round(
+            sum(float(p["swing_index"]) for p in predictions) / max(1, len(predictions)), 4
+        ),
+        "avg_w_avg_g": round(sum(float(p["w_avg"]) for p in predictions) / max(1, len(predictions)), 2),
+        "avg_tr_index": round(sum(float(p["tr_index"]) for p in predictions) / max(1, len(predictions)), 3),
+        "short_term_total_kg_m2": round(sum(float(p["y_pred"]) for p in short_term_forecast), 3),
+    }
 
     model_comparison = {
         "rf": {
@@ -3324,6 +4014,7 @@ def fit_and_predict_ml(
 
     metrics = {
         "model_name": selected_name,
+        "rep_model": selected_name,
         "model_key": selected_key,
         "requested_model": req_model,
         "selection_metric": sel_metric,
@@ -3334,9 +4025,14 @@ def fit_and_predict_ml(
         "mae": selected_mae,
         "rmse": selected_rmse,
         "bias": selected_bias,
+        "bias_factor": bias_factor,
         "cv_mae": selected_cv_mae,
         "cv_rmse": selected_cv_rmse,
+        "features_used": features_used,
+        "holdout_window": holdout_cfg,
         "model_comparison": model_comparison,
+        "season_summary": season_summary,
+        "short_term_forecast": short_term_forecast,
     }
     return predictions, metrics
 
@@ -3638,14 +4334,21 @@ def reconstruct_state_from_payload(
     Streamlit Cloud 재시작/절전 해제로 체크포인트 파일이 사라졌을 때,
     기존 ml_pred.json 메타와 현재 데이터 스냅샷을 대조하여 체크포인트를 복원한다.
     """
-    if not isinstance(payload, dict) or not payload.get("predictions"):
+    if not isinstance(payload, dict) or not (payload.get("predictions") or payload.get("season_forecast")):
         return None
 
     snap_meta = payload.get("data_snapshot")
     gen_at = str(payload.get("generated_at") or "-")
-    mae_v = payload.get("mae")
-    rmse_v = payload.get("rmse")
-    train_samples = int(payload.get("train_samples") or payload.get("matched_obs_weeks") or 0)
+    top_metrics = payload.get("metrics") if isinstance(payload.get("metrics"), dict) else {}
+    mae_v = payload.get("mae", top_metrics.get("mae"))
+    rmse_v = payload.get("rmse", top_metrics.get("rmse"))
+    train_samples = int(
+        payload.get("train_samples")
+        or top_metrics.get("train_samples")
+        or payload.get("matched_obs_weeks")
+        or top_metrics.get("matched_obs_weeks")
+        or 0
+    )
 
     if isinstance(snap_meta, dict) and snap_meta.get("fingerprint"):
         return {
@@ -3835,11 +4538,12 @@ def record_train_run_in_state(
     model_v = None
     model_key_v = None
     if isinstance(payload, dict):
-        train_samples = int(payload.get("train_samples") or payload.get("matched_obs_weeks") or 0)
-        mae_v = payload.get("mae")
-        rmse_v = payload.get("rmse")
-        model_v = payload.get("model")
-        model_key_v = payload.get("model_key")
+        top_m = payload.get("metrics") if isinstance(payload.get("metrics"), dict) else {}
+        train_samples = int(payload.get("train_samples") or top_m.get("train_samples") or payload.get("matched_obs_weeks") or 0)
+        mae_v = payload.get("mae", top_m.get("mae"))
+        rmse_v = payload.get("rmse", top_m.get("rmse"))
+        model_v = payload.get("rep_model") or payload.get("model") or top_m.get("rep_model")
+        model_key_v = payload.get("model_key") or top_m.get("model_key")
 
     entry = {
         "timestamp": now_str,
@@ -3930,9 +4634,17 @@ def run_pipeline(
     state_file: Optional[str] = None,
     model_choice: str = DEFAULT_MODEL_CHOICE,
     select_metric: str = DEFAULT_SELECT_METRIC,
+    standards_csv_path: Optional[str] = None,
+    registry_path: Optional[str] = None,
+    steering_plan_path: Optional[str] = None,
 ) -> Dict[str, Any]:
     plan_data: Optional[Dict[str, Any]] = None
     extra_train_rows: List[Dict[str, Any]] = []
+    registry = load_yield_model_registry(registry_path=registry_path)
+    resolved_standards_path = auto_discover_standards_csv(standards_csv_path)
+    standards_ds = load_cold_start_standards(resolved_standards_path) if resolved_standards_path else None
+    resolved_steering_path = auto_discover_steering_plan_json(steering_plan_path)
+    steering_ctx = load_steering_plan_context(resolved_steering_path) if resolved_steering_path else None
 
     # 1) 다중 실측 CSV/Excel 폴더 스캔 (--no-calib-dir 미지정 시)
     dir_scan: Dict[str, Any] = {
@@ -4119,6 +4831,8 @@ def run_pipeline(
                     default_start_date=str(config["start"]),
                     weather_ds=weather_ds,
                     match_stats=weather_match_stats if weather_ds is not None and not weather_match_stats else None,
+                    standards_ds=standards_ds,
+                    steering_ctx=steering_ctx,
                 )
             source_kind += f"+calib_dir({len(dir_scan['files_used'])}files)"
 
@@ -4131,14 +4845,22 @@ def run_pipeline(
                 )
                 if c_unmatched:
                     extra_train_rows.extend(
-                        build_tabular_ml_rows(c_unmatched, default_start_date=str(config["start"]), weather_ds=weather_ds)
+                        build_tabular_ml_rows(
+                            c_unmatched,
+                            default_start_date=str(config["start"]),
+                            weather_ds=weather_ds,
+                            standards_ds=standards_ds,
+                            steering_ctx=steering_ctx,
+                        )
                     )
             else:
                 calib_rows = parse_calib_csv_into_rows(c_path, config, calib_rows)
             source_kind += "+calib_file"
 
         sim = simulate_masterplan(config, week_rows, env_months, calib_rows)
-        rows_ml = build_ml_rows_from_simulation(sim, calib_rows, zone_id=resolved_zone)
+        rows_ml = build_ml_rows_from_simulation(
+            sim, calib_rows, zone_id=resolved_zone, standards_ds=standards_ds, steering_ctx=steering_ctx
+        )
 
     elif has_dir_records or calib_csv_path:
         combined_recs: List[Dict[str, Any]] = list(dir_scan["records"])
@@ -4172,12 +4894,16 @@ def run_pipeline(
                 default_start_date=season_start_date,
                 weather_ds=weather_ds,
                 match_stats=weather_match_stats if weather_ds is not None else None,
+                standards_ds=standards_ds,
+                steering_ctx=steering_ctx,
             )
             if other_recs:
                 extra_train_rows = build_tabular_ml_rows(
                     other_recs,
                     default_start_date=season_start_date,
                     weather_ds=weather_ds,
+                    standards_ds=standards_ds,
+                    steering_ctx=steering_ctx,
                 )
             if weather_ds is not None:
                 weather_match_stats.setdefault("station", weather_ds.get("name", "-"))
@@ -4233,7 +4959,13 @@ def run_pipeline(
             )
             extra_raw = other_recs + unmatched_target
             if extra_raw:
-                extra_train_rows = build_tabular_ml_rows(extra_raw, default_start_date=sim_start, weather_ds=weather_ds)
+                extra_train_rows = build_tabular_ml_rows(
+                    extra_raw,
+                    default_start_date=sim_start,
+                    weather_ds=weather_ds,
+                    standards_ds=standards_ds,
+                    steering_ctx=steering_ctx,
+                )
 
             plan_meta = {
                 "source": "auto_sim_periods",
@@ -4243,7 +4975,9 @@ def run_pipeline(
                 "plan_weeks": len(periods),
             }
             sim = simulate_masterplan(config, week_rows, env_months, calib_rows)
-            rows_ml = build_ml_rows_from_simulation(sim, calib_rows, zone_id=resolved_zone)
+            rows_ml = build_ml_rows_from_simulation(
+                sim, calib_rows, zone_id=resolved_zone, standards_ds=standards_ds, steering_ctx=steering_ctx
+            )
             source_kind = f"calib_dir_sim({used_files_cnt}files)" if has_dir_records else "html_calib_csv"
             if weather_ds is not None:
                 source_kind += "+weather_csv"
@@ -4259,6 +4993,7 @@ def run_pipeline(
                 csv_path=csv_path,
                 zone_id=resolved_zone,
                 season_start_date=season_start_date,
+                standards_ds=standards_ds,
             )
             plan_meta = {
                 "source": source_kind,
@@ -4281,15 +5016,22 @@ def run_pipeline(
         extra_train_rows=extra_train_rows,
         model_choice=model_choice,
         select_metric=select_metric,
+        registry=registry,
     )
 
+    features_used = list(metrics.get("features_used") or FEATURES)
     matching_summary: Dict[str, Any] = {
         "common_keys": COMMON_KEY_FIELDS,
+        "schema_version": SCHEMA_VERSION,
+        "registry_file": str(registry.get("_path") or DEFAULT_MODEL_REGISTRY_FILE),
+        "standards_csv": str(resolved_standards_path) if resolved_standards_path else None,
+        "steering_plan": str(resolved_steering_path) if resolved_steering_path else None,
         "input_order": {
             "weather": WEATHER_INPUT_COLS,
             "plan": PLAN_INPUT_COLS,
             "calib": CALIB_INPUT_COLS,
-            "model_features": FEATURES,
+            "standards_st": ST_46_48_COLS,
+            "model_features": features_used,
             "target": TARGET,
         },
         "weather": weather_match_stats if weather_ds is not None else {"enabled": False},
@@ -4309,7 +5051,7 @@ def run_pipeline(
         },
     }
 
-    print(f"[공통 연결 키] {', '.join(COMMON_KEY_FIELDS)}")
+    print(f"[공통 연결 키] {', '.join(COMMON_KEY_FIELDS)} (schema_version={SCHEMA_VERSION})")
     if weather_ds is not None:
         print(
             f"[기상 매칭 진단] 지점={weather_match_stats.get('station', '-')} "
@@ -4322,7 +5064,7 @@ def run_pipeline(
         f"| 실적 매칭={calib_match_stats['plan_matched_rows']}건(date={calib_match_stats['plan_date_matched']}, week={calib_match_stats['plan_week_fallback']}) "
         f"| 타 구역/기간 추가 학습={len(extra_train_rows)}건"
     )
-    print(f"[입력 변수 순서] 피처 {len(FEATURES)}개: {', '.join(FEATURES)} -> 타깃: {TARGET}")
+    print(f"[입력 변수 순서] 피처 {len(features_used)}개: {', '.join(features_used)} -> 타깃: {TARGET}")
     comp = metrics["model_comparison"]
     rf_c, hgb_c = comp["rf"], comp["hgb"]
     hgb_cv_str = (
@@ -4335,26 +5077,56 @@ def run_pipeline(
         f"HGB({hgb_cv_str}) -> 선택: {metrics['model_name']} | {metrics['selection_reason']}"
     )
 
+    metrics_block = {
+        "rep_model": metrics["rep_model"],
+        "model_key": metrics["model_key"],
+        "requested_model": metrics["requested_model"],
+        "selection_metric": metrics["selection_metric"],
+        "selection_reason": metrics["selection_reason"],
+        "mae": metrics["mae"],
+        "rmse": metrics["rmse"],
+        "bias": metrics["bias"],
+        "bias_factor": metrics["bias_factor"],
+        "cv_mae": metrics["cv_mae"],
+        "cv_rmse": metrics["cv_rmse"],
+        "train_samples": metrics["train_samples"],
+        "matched_obs_weeks": metrics["matched_obs_weeks"],
+        "holdout_window": metrics["holdout_window"],
+        "model_comparison": metrics["model_comparison"],
+    }
+
     payload = {
+        "schema_version": SCHEMA_VERSION,
+        "source_app": SOURCE_APP,
+        "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "zone_id": resolved_zone,
         "zone": resolved_zone,
+        "base_week": metrics["base_week"],
+        "rep_model": metrics["rep_model"],
         "model": metrics["model_name"],
         "model_key": metrics["model_key"],
         "requested_model": metrics["requested_model"],
         "selection_metric": metrics["selection_metric"],
         "selection_reason": metrics["selection_reason"],
+        "bias_factor": metrics["bias_factor"],
+        "bias": metrics["bias"],
+        "features_used": features_used,
+        "features": features_used,
+        "metrics": metrics_block,
         "model_comparison": metrics["model_comparison"],
-        "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "base_week": metrics["base_week"],
         "matched_obs_weeks": metrics["matched_obs_weeks"],
         "train_samples": metrics["train_samples"],
         "calib_files_used": dir_scan["files_used"],
         "mae": metrics["mae"],
         "rmse": metrics["rmse"],
-        "bias": metrics["bias"],
         "cv_mae": metrics["cv_mae"],
         "cv_rmse": metrics["cv_rmse"],
         "source": source_kind,
-        "features": FEATURES,
+        "registry_file": matching_summary["registry_file"],
+        "standards_csv": matching_summary["standards_csv"],
+        "season_summary": metrics["season_summary"],
+        "short_term_forecast": metrics["short_term_forecast"],
+        "season_forecast": predictions,
         "matching_summary": matching_summary,
         "data_snapshot": {
             "fingerprint": snapshot["fingerprint"],
@@ -4453,6 +5225,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--auto", action="store_true", help="누적 데이터 증가·조건 충족 시에만 자동 재학습 실행 (중복 학습 방지)")
     parser.add_argument("--min-new-obs", type=int, default=1, help="--auto 실행에 필요한 최소 신규 실측 증가 건수 (기본: 1)")
     parser.add_argument("--state-file", default=None, help=f"학습 체크포인트 JSON 저장 경로 (기본: {DEFAULT_TRAIN_STATE_FILE})")
+    parser.add_argument("--standards-csv", default=None, help=f"st_ 1:1 기준선 CSV 경로 (기본: {DEFAULT_COLD_START_STANDARDS_FILE})")
+    parser.add_argument("--registry", default=None, help=f"모델 레지스트리 JSON 경로 (기본: {DEFAULT_MODEL_REGISTRY_FILE})")
+    parser.add_argument("--steering-plan", default=None, help="CropSteering 4.2 연계 steering_plan.json 경로 (선택)")
     parser.add_argument("--start", default="2027-01-01", help="작기 시작일 YYYY-MM-DD (단독 CSV 실행 시)")
     parser.add_argument("--harvest-end", default="2027-12-31", help="수확 종료일 YYYY-MM-DD (단독 CSV 실행 시)")
     parser.add_argument(
@@ -4493,6 +5268,9 @@ def main() -> None:
         state_file=args.state_file,
         model_choice=args.model,
         select_metric=args.select_metric,
+        standards_csv_path=args.standards_csv,
+        registry_path=args.registry,
+        steering_plan_path=args.steering_plan,
     )
 
     if result.get("skipped"):
@@ -4506,9 +5284,10 @@ def main() -> None:
     files_cnt = len(result.get("calib_files_used") or [])
     train_samples = result.get("train_samples", result["matched_obs_weeks"])
     print(
-        f"[완료] {out_saved} 저장됨 | 구역: {result['zone']} | 모델: {result['model']} | "
+        f"[완료] {out_saved} 저장됨 | schema={result.get('schema_version', SCHEMA_VERSION)} | "
+        f"구역: {result['zone_id']} | 모델: {result['rep_model']} | "
         f"폴더 파일: {files_cnt}개 | 학습 샘플: {train_samples}건 | "
-        f"총 {len(result['predictions'])}주 예측 (실측 매칭 {result['matched_obs_weeks']}주, "
+        f"총 {len(result['season_forecast'])}주 예측 (단기 {len(result['short_term_forecast'])}주, 실측 매칭 {result['matched_obs_weeks']}주, "
         f"MAE={mae_str} kg/㎡, RMSE={rmse_str} kg/㎡)"
     )
 

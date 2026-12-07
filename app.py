@@ -36,6 +36,8 @@ REPO_CALIB_DIR = REPO_DATA_DIR / "calib_csv"
 REPO_WEATHER_DIR = REPO_DATA_DIR / "weather"
 REPO_PLAN_DIR = REPO_DATA_DIR / "plan"
 REPO_STATE_FILE = REPO_DATA_DIR / ".ml_train_state.json"
+DEFAULT_REGISTRY_FILE = ROOT_DIR / "yield_model_registry.json"
+DEFAULT_STANDARDS_CSV = ROOT_DIR / "cold_start_standards.csv"
 PUBLIC_ML_PRED = ROOT_DIR / "public" / "ml_pred.json"
 SUPPORTED_EXTS = (".csv", ".xlsx", ".xls")
 
@@ -123,17 +125,17 @@ def sanitize_filename(name: str) -> str:
 
 
 def validate_ml_payload(data: Any) -> Optional[Dict[str, Any]]:
-    """ml_pred.json 구조가 유효한지 안전하게 검증"""
+    """ml_pred.json 구조가 유효한지 안전하게 검증 (schema_version 4.8.1 및 레거시 호환)"""
     if not isinstance(data, dict):
         return None
-    preds = data.get("predictions")
+    preds = data.get("predictions") or data.get("season_forecast")
     if not isinstance(preds, list) or len(preds) == 0:
         return None
     valid_points = 0
     for row in preds:
         if not isinstance(row, dict):
             continue
-        w_val = row.get("week", row.get("week_no"))
+        w_val = row.get("week_no", row.get("week"))
         y_val = row.get("y_pred", row.get("pred", row.get("yield")))
         try:
             if w_val is not None and y_val is not None and float(w_val) >= 1 and float(y_val) == float(y_val):
@@ -145,23 +147,29 @@ def validate_ml_payload(data: Any) -> Optional[Dict[str, Any]]:
 
 def build_ml_meta_from_payload(payload: Dict[str, Any], source_label: str, updated_at: Optional[str] = None) -> Dict[str, Any]:
     files_used = payload.get("calib_files_used") or []
-    preds = payload.get("predictions") or []
+    preds = payload.get("predictions") or payload.get("season_forecast") or []
+    metrics_obj = payload.get("metrics") if isinstance(payload.get("metrics"), dict) else {}
     return {
+        "schema_version": str(payload.get("schema_version") or "4.8.1"),
+        "source_app": str(payload.get("source_app") or "YieldPrediction"),
         "source_label": source_label,
         "updated_at": updated_at or str(payload.get("generated_at") or datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
-        "zone": str(payload.get("zone") or "-"),
-        "model": str(payload.get("model") or "RandomForestRegressor"),
-        "model_key": str(payload.get("model_key") or "rf"),
-        "selection_metric": str(payload.get("selection_metric") or "mae"),
-        "selection_reason": str(payload.get("selection_reason") or ""),
-        "model_comparison": payload.get("model_comparison") or {},
+        "zone": str(payload.get("zone_id") or payload.get("zone") or "-"),
+        "model": str(payload.get("rep_model") or payload.get("model") or metrics_obj.get("rep_model") or "RandomForestRegressor"),
+        "model_key": str(payload.get("model_key") or metrics_obj.get("model_key") or "rf"),
+        "selection_metric": str(payload.get("selection_metric") or metrics_obj.get("selection_metric") or "mae"),
+        "selection_reason": str(payload.get("selection_reason") or metrics_obj.get("selection_reason") or ""),
+        "model_comparison": payload.get("model_comparison") or metrics_obj.get("model_comparison") or {},
         "pred_weeks": len(preds),
-        "train_samples": payload.get("train_samples", payload.get("matched_obs_weeks", 0)),
+        "train_samples": payload.get("train_samples", metrics_obj.get("train_samples", payload.get("matched_obs_weeks", 0))),
         "files_used": [str(f) for f in files_used],
-        "mae": payload.get("mae"),
-        "rmse": payload.get("rmse"),
+        "mae": payload.get("mae", metrics_obj.get("mae")),
+        "rmse": payload.get("rmse", metrics_obj.get("rmse")),
+        "bias_factor": payload.get("bias_factor", metrics_obj.get("bias_factor")),
+        "season_summary": payload.get("season_summary") or {},
+        "short_term_forecast": payload.get("short_term_forecast") or [],
         "matching_summary": payload.get("matching_summary") or {},
-        "features": payload.get("features") or [],
+        "features": payload.get("features_used") or payload.get("features") or [],
     }
 
 
@@ -369,6 +377,10 @@ def run_training_subprocess(
         cmd.extend(["--weather-dir", str(REPO_WEATHER_DIR)])
     if REPO_PLAN_DIR.is_dir():
         cmd.extend(["--plan-dir", str(REPO_PLAN_DIR)])
+    if DEFAULT_REGISTRY_FILE.is_file():
+        cmd.extend(["--registry", str(DEFAULT_REGISTRY_FILE)])
+    if DEFAULT_STANDARDS_CSV.is_file():
+        cmd.extend(["--standards-csv", str(DEFAULT_STANDARDS_CSV)])
     if zone_opt.strip():
         cmd.extend(["--zone", zone_opt.strip()])
     if base_week_opt > 0:
@@ -504,7 +516,7 @@ def evaluate_and_maybe_auto_train() -> None:
             )
             st.session_state["last_run_error"] = ""
             st.session_state["just_auto_trained_msg"] = (
-                f"🔄 자동학습 완료 ({trained_at} · 대표 모델: {payload.get('model', '-')}): "
+                f"🔄 자동학습 완료 ({trained_at} · 대표 모델: {payload.get('rep_model') or payload.get('model') or '-'}): "
                 f"{auto_eval['reason']} — 1번 시뮬레이터 탭과 ml_pred.json이 최신 예측으로 갱신되었습니다."
             )
             train_state = ml_engine.record_train_run_in_state(
@@ -1012,7 +1024,8 @@ with tab_train:
 
     st.subheader("⚙️ ML 학습 설정")
     st.caption(
-        "공통 연결 키: `date(YYYY-MM-DD)` · `year` · `month` · `iso_week` · `week_no` · `zone_id` 기준으로 기상·계획·실적 데이터를 자동 정규화·매칭합니다. "
+        "공통 조인 키(`zone_id` · `week_no` · `date` · `year` · `month` · `iso_week`, schema `4.8.1`) 기준으로 기상·계획·실적·`cold_start_standards.csv`(`st_` 1:1) 데이터를 자동 정규화·매칭합니다. "
+        "레거시 별칭(`cum_p_n_8w`, `tr_ratio`, `t_avg`, `fruit_weight_avg`, `co2_mean`, `zone`, `week` 등) 업로드 시에도 마스터 코드로 자동 정규화됩니다. "
         "조건부 자동학습 설정·현황·이력은 **「3. ML 자동학습」** 탭에서 확인할 수 있습니다."
     )
 
@@ -1075,6 +1088,12 @@ with tab_train:
         repo_weather = ml_engine.auto_discover_weather_csv(str(REPO_WEATHER_DIR))
         if repo_weather is not None:
             st.caption(f"📁 저장소 누적 기상 CSV 감지됨: `data/weather/{repo_weather.name}` (미업로드 시 자동 사용)")
+
+        std_csv_found = ml_engine.auto_discover_standards_csv(str(DEFAULT_STANDARDS_CSV) if DEFAULT_STANDARDS_CSV.is_file() else None)
+        reg_exists = DEFAULT_REGISTRY_FILE.is_file()
+        std_label = f"`{std_csv_found.name}`" if std_csv_found is not None else "기본 내장 기준선"
+        reg_label = f"`{DEFAULT_REGISTRY_FILE.name}`" if reg_exists else "기본 내장 레지스트리"
+        st.caption(f"📐 마스터 스키마 `4.8.1` 연동: 모델 레지스트리 {reg_label} · 1:1 기준선 CSV {std_label}")
 
         weather_upload = st.file_uploader(
             "기상 관측 CSV (기상청 ASOS / Open-Meteo)",
@@ -1294,27 +1313,46 @@ with tab_train:
 
     # 학습 결과 요약 및 다운로드
     payload_cur, _ = resolve_active_ml_state()
-    if isinstance(payload_cur, dict) and payload_cur.get("predictions"):
+    if isinstance(payload_cur, dict) and (payload_cur.get("predictions") or payload_cur.get("season_forecast")):
         st.subheader("📊 ML 학습 결과 요약 (ml_pred.json)")
         files_used = payload_cur.get("calib_files_used") or []
-        preds = payload_cur.get("predictions") or []
-        mae_v = payload_cur.get("mae")
-        rmse_v = payload_cur.get("rmse")
-        sel_model_name = str(payload_cur.get("model") or "RandomForestRegressor")
-        sel_reason = str(payload_cur.get("selection_reason") or "")
-        comp_dict = payload_cur.get("model_comparison") or {}
+        preds = payload_cur.get("predictions") or payload_cur.get("season_forecast") or []
+        top_metrics = payload_cur.get("metrics") if isinstance(payload_cur.get("metrics"), dict) else {}
+        mae_v = payload_cur.get("mae", top_metrics.get("mae"))
+        rmse_v = payload_cur.get("rmse", top_metrics.get("rmse"))
+        bias_factor_v = payload_cur.get("bias_factor", top_metrics.get("bias_factor"))
+        sel_model_name = str(payload_cur.get("rep_model") or payload_cur.get("model") or top_metrics.get("rep_model") or "RandomForestRegressor")
+        sel_reason = str(payload_cur.get("selection_reason") or top_metrics.get("selection_reason") or "")
+        comp_dict = payload_cur.get("model_comparison") or top_metrics.get("model_comparison") or {}
+        schema_ver = str(payload_cur.get("schema_version") or "4.8.1")
+        zone_disp = str(payload_cur.get("zone_id") or payload_cur.get("zone") or "-")
+        train_samples_disp = payload_cur.get("train_samples", top_metrics.get("train_samples", payload_cur.get("matched_obs_weeks", 0)))
+        bias_txt = f" · bias_factor={bias_factor_v:.4f}" if isinstance(bias_factor_v, (int, float)) else ""
 
         st.info(
-            f"🤖 **대표 선택 모델:** `{sel_model_name}`"
+            f"🤖 **대표 선택 모델:** `{sel_model_name}` (schema `{schema_ver}`{bias_txt})"
             + (f" — {sel_reason}" if sel_reason else "")
         )
 
         m1, m2, m3, m4, m5 = st.columns(5)
-        m1.metric("구역 / 작기", str(payload_cur.get("zone") or "-"))
+        m1.metric("구역 / 작기 (zone_id)", zone_disp)
         m2.metric("사용된 파일 수", f"{len(files_used)}개")
-        m3.metric("학습 샘플 수", f"{payload_cur.get('train_samples', payload_cur.get('matched_obs_weeks', 0))}건")
+        m3.metric("학습 샘플 수", f"{train_samples_disp}건")
         m4.metric("대표 MAE (kg/㎡)", f"{mae_v:.4f}" if isinstance(mae_v, (int, float)) else "-")
         m5.metric("대표 RMSE (kg/㎡)", f"{rmse_v:.4f}" if isinstance(rmse_v, (int, float)) else "-")
+
+        season_sum = payload_cur.get("season_summary") or {}
+        short_fc = payload_cur.get("short_term_forecast") or []
+        if isinstance(season_sum, dict) and season_sum:
+            s1, s2, s3, s4 = st.columns(4)
+            s1.metric("시즌 총 ML 예측", f"{float(season_sum.get('total_y_pred_kg_m2', 0) or 0):.2f} kg/㎡")
+            s2.metric("시즌 물리보정(adj)", f"{float(season_sum.get('total_adj_kg_m2', 0) or 0):.2f} kg/㎡")
+            s3.metric("예측 평균 단과중(w_avg)", f"{float(season_sum.get('mean_w_avg_g', 0) or 0):.1f} g")
+            s4.metric("안정성 지수(swing_index)", f"{float(season_sum.get('mean_swing_index', 0) or 0):.3f}")
+
+        if isinstance(short_fc, list) and short_fc:
+            with st.expander(f"⏭️ 향후 3~4주 단기 예측 (short_term_forecast, {len(short_fc)}주)", expanded=False):
+                st.dataframe(pd.DataFrame(short_fc), use_container_width=True, hide_index=True)
 
         if isinstance(comp_dict, dict) and comp_dict:
             st.markdown("**⚖️ 모델 성능 비교 (RandomForestRegressor vs HistGradientBoostingRegressor)**")
@@ -1357,7 +1395,7 @@ with tab_train:
         match_summary = payload_cur.get("matching_summary") or {}
         if isinstance(match_summary, dict) and match_summary:
             with st.expander("🔗 기상 · 계획 · 실적 매칭 진단 및 표준 변수 순서", expanded=True):
-                ck = match_summary.get("common_keys") or ["date", "year", "month", "iso_week", "week_no", "zone_id"]
+                ck = match_summary.get("common_keys") or ["zone_id", "week_no", "date", "year", "month", "iso_week"]
                 st.markdown(f"**공통 연결 키 (Time · Zone):** `{'` · `'.join(str(x) for x in ck)}`")
 
                 d_col1, d_col2, d_col3 = st.columns(3)
@@ -1399,17 +1437,19 @@ with tab_train:
                     )
 
                 in_order = match_summary.get("input_order") or {}
-                model_feats = in_order.get("model_features") or payload_cur.get("features") or []
+                model_feats = in_order.get("model_features") or payload_cur.get("features_used") or payload_cur.get("features") or []
                 var_rows = [
                     {"구분": "기상 입력 (Weather)", "변수 수": len(in_order.get("weather") or []), "표준 변수 순서": ", ".join(in_order.get("weather") or [])},
                     {"구분": "계획 입력 (Plan)", "변수 수": len(in_order.get("plan") or []), "표준 변수 순서": ", ".join(in_order.get("plan") or [])},
                     {"구분": "실적 입력 (Calib)", "변수 수": len(in_order.get("calib") or []), "표준 변수 순서": ", ".join(in_order.get("calib") or [])},
+                    {"구분": "기준선 1:1 (st_)", "변수 수": len(in_order.get("standards_st") or []), "표준 변수 순서": ", ".join(in_order.get("standards_st") or [])},
                     {"구분": "ML 모델 피처 (X)", "변수 수": len(model_feats), "표준 변수 순서": ", ".join(model_feats)},
                     {"구분": "ML 예측 타깃 (y)", "변수 수": 1, "표준 변수 순서": str(in_order.get("target") or "y_actual")},
                 ]
                 st.dataframe(pd.DataFrame(var_rows), use_container_width=True, hide_index=True)
 
         pred_df = pd.DataFrame(preds)
+        week_idx_col = "week_no" if "week_no" in pred_df.columns else ("week" if "week" in pred_df.columns else None)
         has_hgb_curve = "y_pred_hgb" in pred_df.columns and bool(pred_df["y_pred_hgb"].notna().any())
         candidate_cols = (
             ("y_pred", "y_pred_rf", "y_pred_hgb", "y_actual", "adj_kg")
@@ -1417,8 +1457,8 @@ with tab_train:
             else ("y_pred", "y_actual", "adj_kg")
         )
         chart_cols = [c for c in candidate_cols if c in pred_df.columns]
-        if chart_cols and "week" in pred_df.columns:
-            chart_df = pred_df.set_index("week")[chart_cols].rename(
+        if chart_cols and week_idx_col:
+            chart_df = pred_df.set_index(week_idx_col)[chart_cols].rename(
                 columns={
                     "y_pred": "대표 ML 예측 (y_pred)",
                     "y_pred_rf": "RandomForest 예측",
@@ -1576,9 +1616,15 @@ with tab_auto:
                 "현재 상태": f"지문 `{str(train_state.get('last_fingerprint') or '-')[:12]}` · 이력 {len(train_state.get('history') or [])}건",
             },
             {
+                "구분": "모델 레지스트리 · 기준선 CSV",
+                "경로": "yield_model_registry.json · cold_start_standards.csv",
+                "성격": "하이퍼파라미터·피처 순서·st_ 1:1 기준선 분리",
+                "현재 상태": f"레지스트리={'연동' if DEFAULT_REGISTRY_FILE.is_file() else '기본'} · 기준선={'연동' if DEFAULT_STANDARDS_CSV.is_file() else '기본'}",
+            },
+            {
                 "구분": "예측 결과 JSON",
                 "경로": "public/ml_pred.json (+ 세션 workdir)",
-                "성격": "1번 시뮬레이터 자동 연동 산출물",
+                "성격": "1번 시뮬레이터 자동 연동 산출물 (schema 4.8.1)",
                 "현재 상태": f"생성 시각={last_trained_at}",
             },
         ]

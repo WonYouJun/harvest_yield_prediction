@@ -540,6 +540,80 @@ td input{width:68px;min-width:64px;padding:5px 6px;font-size:12px;text-align:rig
 .chart-wrap{overflow:hidden;border:1px solid #E2E8F0;border-radius:10px;padding:10px;background:#FFFFFF;margin-bottom:10px}
 .chart-wrap:last-child{margin-bottom:0}
 svg{width:100%;height:auto;max-width:100%;display:block}
+.env-chart-box{
+  border:1px solid #CBD5E1;
+  border-radius:10px;
+  background:#F8FAFC;
+  padding:9px 10px 8px;
+  margin-bottom:10px;
+}
+.env-chart-head{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  flex-wrap:wrap;
+  margin-bottom:7px;
+}
+.env-chart-title{
+  font-size:12px;
+  font-weight:700;
+  color:#1E3A8A;
+}
+.env-chart-svg-wrap{
+  position:relative;
+  background:#FFFFFF;
+  border:1px solid #E2E8F0;
+  border-radius:8px;
+  padding:4px 4px 2px;
+  overflow:visible;
+}
+.env-chart-tooltip{
+  position:absolute;
+  top:8px;
+  left:8px;
+  z-index:20;
+  pointer-events:none;
+  background:rgba(15,23,42,0.94);
+  color:#F8FAFC;
+  border-radius:8px;
+  padding:7px 10px;
+  font-size:11px;
+  line-height:1.45;
+  box-shadow:0 8px 20px rgba(15,23,42,0.22);
+  min-width:175px;
+  max-width:240px;
+  font-variant-numeric:tabular-nums;
+}
+.env-chart-tooltip[hidden]{display:none}
+.env-chart-tooltip .tt-head{
+  font-weight:800;
+  color:#93C5FD;
+  margin-bottom:3px;
+  border-bottom:1px solid rgba(148,163,184,0.28);
+  padding-bottom:2px;
+  display:flex;
+  justify-content:space-between;
+  gap:8px;
+}
+.env-chart-tooltip .tt-grid{
+  display:grid;
+  grid-template-columns:1fr auto;
+  gap:1px 10px;
+}
+.env-chart-tooltip .tt-k{color:#CBD5E1}
+.env-chart-tooltip .tt-v{font-weight:700;color:#FFFFFF;text-align:right}
+.env-stage-pill{
+  display:inline-block;
+  margin-left:4px;
+  padding:1px 5px;
+  border-radius:999px;
+  font-size:9.5px;
+  font-weight:700;
+  background:#DBEAFE;
+  color:#1E40AF;
+  vertical-align:middle;
+}
 .mobile-accordion-bar{display:none}
 .calib-toolbar{
   background:#F8FAFC;
@@ -840,6 +914,7 @@ footer{text-align:center;padding:24px 16px;color:#64748B;font-size:12px}
           <label>계절 환경 프리셋 불러오기
             <select id="envPreset">
               <option value="standard">국내 표준 스마트온실 (봄·가을 최적 / 여름 고온스트레스)</option>
+              <option value="fasd9s9p">FAS-D 9S-9P 표준 제어 (작기 자동 매핑)</option>
               <option value="optimal">이상적 환경제어 (연중 VPD 0.95kPa · T24 22℃ · CO₂ 800ppm)</option>
               <option value="truss16">16작기 트러스트 표준 (동절기 18℃ → 봄 승온 22~24℃)</option>
               <option value="humidWinter">겨울 과습/저온 관리 (저VPD · 동적 lag 58일)</option>
@@ -854,6 +929,20 @@ footer{text-align:center;padding:24px 16px;color:#64748B;font-size:12px}
               <input id="bulkCo2" type="number" step="50" value="700" title="일괄 CO2(ppm)" aria-label="일괄 CO2" style="width:58px">
             </div>
             <button id="applyBulkEnvBtn" type="button" class="btn-subtle">전 월 일괄 적용</button>
+          </div>
+        </div>
+
+        <div class="env-chart-box" id="envChartBox">
+          <div class="env-chart-head">
+            <span class="env-chart-title" id="envChartTitle">월별 실내 환경 시계열 추이</span>
+            <div class="seg-group" role="group" aria-label="월별 실내 환경 그래프 보기 전환">
+              <button type="button" class="seg-btn active" data-env-chart-mode="tempRhCo2">온도 · 습도 · CO₂</button>
+              <button type="button" class="seg-btn" data-env-chart-mode="t24VpdKt">T24 · VPD · K_total</button>
+            </div>
+          </div>
+          <div class="env-chart-svg-wrap" id="envChartWrap">
+            <div id="envChartSvgHost"></div>
+            <div id="envChartTooltip" class="env-chart-tooltip" hidden></div>
           </div>
         </div>
 
@@ -1464,6 +1553,94 @@ function makeEnvRow(temp, dif, rh, co2){
   };
 }
 
+function makeEnvDayNightRow(tDay, tNight, rh, co2, stageTag=""){
+  const td = Math.round(tDay * 10) / 10;
+  const tn = Math.round(tNight * 10) / 10;
+  const t24 = Number(((td + tn) / 2).toFixed(2));
+  const row = { temp: t24, tDay: td, tNight: tn, rh, co2 };
+  if(stageTag) row.stageTag = stageTag;
+  return row;
+}
+
+function getFasd9s9pStageSpec(calMonthIdx, weeksAfterPlant){
+  // 1) 정식 후 10주 이내 구간은 S1~S6 생육단계 우선 적용
+  if(weeksAfterPlant <= 2){
+    return { tDay: 23.5, tNight: 17.5, rh: 76, co2: 500, stageTag: "S1~S3", stageDesc: "활착·초기(1~2주)" };
+  }
+  if(weeksAfterPlant <= 7){
+    return { tDay: 24.0, tNight: 16.0, rh: 72, co2: 800, stageTag: "S4~S5", stageDesc: "개화·착과·비대(3~7주)" };
+  }
+  if(weeksAfterPlant <= 10){
+    return { tDay: 23.0, tNight: 16.0, rh: 72, co2: 900, stageTag: "S6", stageDesc: "초기 수확(8~10주)" };
+  }
+  // 2) 11주차 이후 구간은 달력 월(계절) 기준 S7~S9-B 적용
+  if(calMonthIdx === 10 || calMonthIdx === 11 || calMonthIdx === 0){
+    return { tDay: 21.0, tNight: 15.0, rh: 73, co2: 700, stageTag: "S7", stageDesc: "동절기 약광기(11주+)" };
+  }
+  if(calMonthIdx >= 1 && calMonthIdx <= 3){
+    return { tDay: 23.5, tNight: 16.0, rh: 70, co2: 900, stageTag: "S8", stageDesc: "봄철 피크 다수확(11주+)" };
+  }
+  if(calMonthIdx === 4){
+    return { tDay: 25.5, tNight: 18.0, rh: 68, co2: 600, stageTag: "S9-A", stageDesc: "혹서기 진입(11주+)" };
+  }
+  if(calMonthIdx >= 5 && calMonthIdx <= 7){
+    return { tDay: 26.5, tNight: 19.0, rh: 72, co2: 400, stageTag: "S9-B", stageDesc: "작형 종료·하절기(11주+)" };
+  }
+  // 9~10월 11주차+ 장기작기 가을철 수확기 폴백
+  return { tDay: 23.5, tNight: 16.5, rh: 72, co2: 800, stageTag: "S8(가을)", stageDesc: "가을철 수확기(11주+)" };
+}
+
+function getActiveCropMonthsTimeline(startStr, endStr){
+  try{
+    const sDt = dateValue(startStr);
+    const eDt = dateValue(endStr);
+    if(eDt < sDt) return [];
+    const sDate = new Date(sDt);
+    const eDate = new Date(eDt);
+    const sy = sDate.getUTCFullYear(), sm = sDate.getUTCMonth();
+    const ey = eDate.getUTCFullYear(), em = eDate.getUTCMonth();
+    const list = [];
+    let cy = sy, cm = sm, guard = 0;
+    while((cy < ey || (cy === ey && cm <= em)) && guard < 25){
+      const mStart = Date.UTC(cy, cm, 1);
+      const mEnd = Date.UTC(cy, cm + 1, 0);
+      const actStart = Math.max(sDt, mStart);
+      const actEnd = Math.min(eDt, mEnd);
+      const fifteenth = Date.UTC(cy, cm, 15);
+      const refDt = Math.min(actEnd, Math.max(actStart, fifteenth));
+      const daysAfterPlant = Math.max(0, Math.round((refDt - sDt) / DAY));
+      const wap = Math.max(1, Math.ceil(daysAfterPlant / 7));
+      list.push({ year: cy, monthIdx: cm, wap, daysAfterPlant });
+      cm += 1;
+      if(cm >= 12){ cm = 0; cy += 1; }
+      guard += 1;
+    }
+    const crossYear = list.length > 12;
+    return list.map(item => ({
+      ...item,
+      label: crossYear ? `'${String(item.year).slice(2)}.${item.monthIdx + 1}월` : `${item.monthIdx + 1}월`
+    }));
+  }catch(_){
+    return Array.from({length: 12}, (_, i) => ({ year: 2027, monthIdx: i, wap: i * 4 + 2, daysAfterPlant: i * 30, label: `${i + 1}월` }));
+  }
+}
+
+function buildFasd9s9pEnvMonths(startStr, endStr){
+  // 비활성 월 기본값도 계절 기준(S7~S9-B)으로 초기화
+  const rows12 = Array.from({length: 12}, (_, m) => {
+    const sp = getFasd9s9pStageSpec(m, 20);
+    return makeEnvDayNightRow(sp.tDay, sp.tNight, sp.rh, sp.co2, "");
+  });
+  const timeline = getActiveCropMonthsTimeline(startStr, endStr);
+  const stageByIdx = new Map();
+  timeline.forEach(item => {
+    const sp = getFasd9s9pStageSpec(item.monthIdx, item.wap);
+    rows12[item.monthIdx] = makeEnvDayNightRow(sp.tDay, sp.tNight, sp.rh, sp.co2, sp.stageTag);
+    stageByIdx.set(item.monthIdx, sp);
+  });
+  return { rows12, timeline, stageByIdx };
+}
+
 const ENV_PRESETS = {
   standard: [
     makeEnvRow(18.5, 4.0, 76, 650),
@@ -1580,6 +1757,8 @@ let active = {
     restored: false
   },
   chartView: "both",
+  envPreset: "standard",
+  envChartMode: "tempRhCo2",
   useSinkCurve: true,
   useDynamicLag: true,
   useCalibWeather: true
@@ -2202,8 +2381,11 @@ function renderEnvInputs(){
     const dif = (Number.isFinite(e.tDay) && Number.isFinite(e.tNight)) ? (e.tDay - e.tNight) : 0;
     const estLag = estimateStaticMonthLag(e.temp, baseCropLag);
     const vpdTag = (p.vpd >= 0.75 && p.vpd <= 1.15) ? "good" : (p.vpd < 0.4 || p.vpd > 1.55) ? "bad" : "mid";
+    const stBadge = (active.envPreset === "fasd9s9p" && e.stageTag)
+      ? `<span class="env-stage-pill">${escHtml(e.stageTag)}</span>`
+      : "";
     return `<tr>
-      <td><b>${i+1}월</b></td>
+      <td><b>${i+1}월</b>${stBadge}</td>
       <td><input type="number" step="0.5" min="-5" max="50" data-env-i="${i}" data-env-k="tDay" value="${e.tDay}" aria-label="${i+1}월 주간온도"></td>
       <td><input type="number" step="0.5" min="-5" max="45" data-env-i="${i}" data-env-k="tNight" value="${e.tNight}" aria-label="${i+1}월 야간온도"></td>
       <td><input type="number" step="0.5" min="-5" max="45" data-env-i="${i}" data-env-k="temp" value="${e.temp}" aria-label="${i+1}월 24시간 평균온도"></td>
@@ -2218,6 +2400,278 @@ function renderEnvInputs(){
     </tr>`;
   }).join("");
   if(lastOrigSim) renderEnvLightSummary(lastOrigSim);
+  renderEnvChart();
+}
+
+function getMonthLiveDliForChart(monthIdx){
+  const simMo = lastOrigSim?.monthly?.[monthIdx];
+  if(simMo && simMo.eligibleDays > 0){
+    return simMo.dliWeighted / simMo.eligibleDays;
+  }
+  const mjOut = Number(monthsDli?.[monthIdx]);
+  const trans = Number($("trans") ? $("trans").value : 65) / 100;
+  const factor = Number($("factor") ? $("factor").value : 2.08);
+  if(Number.isFinite(mjOut) && Number.isFinite(trans) && Number.isFinite(factor)){
+    return Math.max(2, mjOut * trans * factor);
+  }
+  return 18.0;
+}
+
+let envChartPointsCache = [];
+
+function renderEnvChart(){
+  const host = $("envChartSvgHost");
+  const titleEl = $("envChartTitle");
+  const ttEl = $("envChartTooltip");
+  if(!host) return;
+  if(ttEl) ttEl.hidden = true;
+
+  const startStr = ($("start") && $("start").value) || active.start;
+  const endStr = ($("harvestEnd") && $("harvestEnd").value) || active.harvestEnd;
+  const timeline = getActiveCropMonthsTimeline(startStr, endStr);
+  if(!timeline.length){
+    host.innerHTML = `<div style="padding:18px;text-align:center;color:#64748B;font-size:11.5px">작기 날짜 범위 내 표시할 활성 월이 없습니다.</div>`;
+    return;
+  }
+
+  const mode = active.envChartMode || "tempRhCo2";
+  if(titleEl){
+    const firstL = timeline[0].label;
+    const lastL = timeline[timeline.length - 1].label;
+    const presetTag = active.envPreset === "fasd9s9p" ? " · 9S-9P 자동매핑" : "";
+    titleEl.textContent = `월별 실내 환경 추이 (${firstL}~${lastL} · ${timeline.length}개월${presetTag})`;
+  }
+
+  const pts = timeline.map(item => {
+    const row = envMonths[item.monthIdx] || makeEnvRow(22, 4.5, 70, 700);
+    const t24 = Number.isFinite(row.temp) ? row.temp : 22;
+    const tDay = Number.isFinite(row.tDay) ? row.tDay : Math.round((t24 + 2.25) * 10) / 10;
+    const tNight = Number.isFinite(row.tNight) ? row.tNight : Math.round((t24 - 2.25) * 10) / 10;
+    const dif = tDay - tNight;
+    const rh = Number.isFinite(row.rh) ? Math.min(100, Math.max(5, row.rh)) : 70;
+    const co2 = Number.isFinite(row.co2) ? Math.max(150, row.co2) : 400;
+    const dli = getMonthLiveDliForChart(item.monthIdx);
+    const phys = calcPhysiology(t24, rh, co2, { dif, dli });
+    const stageSpec = active.envPreset === "fasd9s9p" ? getFasd9s9pStageSpec(item.monthIdx, item.wap) : null;
+    return {
+      ...item,
+      tDay,
+      tNight,
+      t24,
+      dif,
+      rh,
+      co2,
+      vpd: phys.vpd,
+      ktotal: phys.ktotal,
+      kvpd: phys.kvpd,
+      ktemp: phys.ktemp,
+      kco2: phys.kco2,
+      klight: phys.klight,
+      stageLabel: stageSpec ? `${stageSpec.stageTag} (${stageSpec.stageDesc})` : (row.stageTag || "")
+    };
+  });
+  envChartPointsCache = pts;
+
+  const w = 640, h = 236, padL = 42, padR = 54, padT = 30, padB = 34;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+  const n = pts.length;
+  const xPos = idx => n === 1 ? padL + plotW / 2 : padL + (idx / (n - 1)) * plotW;
+
+  // 좌측 온도 스케일 (모드 A·B 공통)
+  const tempVals = mode === "tempRhCo2"
+    ? pts.flatMap(p => [p.tDay, p.t24, p.tNight])
+    : pts.map(p => p.t24);
+  const tMinRaw = Math.min(...tempVals);
+  const tMaxRaw = Math.max(...tempVals);
+  const tMin = Math.floor((tMinRaw - 1.5) / 2) * 2;
+  const tMax = Math.max(tMin + 8, Math.ceil((tMaxRaw + 1.5) / 2) * 2);
+  const yTemp = v => padT + plotH - ((Math.min(tMax, Math.max(tMin, v)) - tMin) / (tMax - tMin)) * plotH;
+
+  let gridSvg = "";
+  const gridSteps = 4;
+  for(let g = 0; g <= gridSteps; g++){
+    const frac = g / gridSteps;
+    const yy = padT + plotH - frac * plotH;
+    const tTick = tMin + frac * (tMax - tMin);
+    gridSvg += `<line x1="${padL}" y1="${yy.toFixed(1)}" x2="${w - padR}" y2="${yy.toFixed(1)}" stroke="#E2E8F0" stroke-width="1"/>`;
+    gridSvg += `<text x="${padL - 6}" y="${(yy + 3.5).toFixed(1)}" font-size="10" fill="#475569" text-anchor="end">${tTick.toFixed(0)}°</text>`;
+  }
+
+  let rightAxisSvg = "";
+  let legendSvg = "";
+  let linesSvg = "";
+  let dotsSvg = "";
+
+  if(mode === "tempRhCo2"){
+    // 우측 축 1: RH (40~100%), 우측 축 2: CO2 (300~1200 ppm)
+    const yRh = v => padT + plotH - ((Math.min(100, Math.max(40, v)) - 40) / 60) * plotH;
+    const yCo2 = v => padT + plotH - ((Math.min(1200, Math.max(300, v)) - 300) / 900) * plotH;
+
+    [0, 0.5, 1].forEach(frac => {
+      const yy = padT + plotH - frac * plotH;
+      const rhTick = 40 + frac * 60;
+      const co2Tick = 300 + frac * 900;
+      rightAxisSvg += `<text x="${w - padR + 5}" y="${(yy + 3.5).toFixed(1)}" font-size="9.5" fill="#0D9488" font-weight="700" text-anchor="start">${rhTick.toFixed(0)}%</text>`;
+      rightAxisSvg += `<text x="${w - 4}" y="${(yy + 3.5).toFixed(1)}" font-size="9.5" fill="#7C3AED" font-weight="700" text-anchor="end">${co2Tick.toFixed(0)}</text>`;
+    });
+    rightAxisSvg += `<text x="${w - padR + 5}" y="${padT - 10}" font-size="9" fill="#0D9488" font-weight="700">RH</text>`;
+    rightAxisSvg += `<text x="${w - 4}" y="${padT - 10}" font-size="9" fill="#7C3AED" font-weight="700" text-anchor="end">CO₂</text>`;
+
+    const mkPts = fn => pts.map((p, i) => `${xPos(i).toFixed(1)},${fn(p).toFixed(1)}`).join(" ");
+    linesSvg += `<polyline fill="none" stroke="#F97316" stroke-width="2" points="${mkPts(p => yTemp(p.tDay))}"/>`;
+    linesSvg += `<polyline fill="none" stroke="#DC2626" stroke-width="2.8" points="${mkPts(p => yTemp(p.t24))}"/>`;
+    linesSvg += `<polyline fill="none" stroke="#2563EB" stroke-width="2" stroke-dasharray="5 3" points="${mkPts(p => yTemp(p.tNight))}"/>`;
+    linesSvg += `<polyline fill="none" stroke="#0D9488" stroke-width="2" points="${mkPts(p => yRh(p.rh))}"/>`;
+    linesSvg += `<polyline fill="none" stroke="#7C3AED" stroke-width="2" stroke-dasharray="4 3" points="${mkPts(p => yCo2(p.co2))}"/>`;
+
+    pts.forEach((p, i) => {
+      const cx = xPos(i).toFixed(1);
+      dotsSvg += `<circle cx="${cx}" cy="${yTemp(p.tDay).toFixed(1)}" r="2.7" fill="#F97316" stroke="#fff" stroke-width="1"/>`;
+      dotsSvg += `<circle cx="${cx}" cy="${yTemp(p.t24).toFixed(1)}" r="3.4" fill="#DC2626" stroke="#fff" stroke-width="1.1"/>`;
+      dotsSvg += `<circle cx="${cx}" cy="${yTemp(p.tNight).toFixed(1)}" r="2.7" fill="#2563EB" stroke="#fff" stroke-width="1"/>`;
+      dotsSvg += `<circle cx="${cx}" cy="${yRh(p.rh).toFixed(1)}" r="2.7" fill="#0D9488" stroke="#fff" stroke-width="1"/>`;
+      dotsSvg += `<circle cx="${cx}" cy="${yCo2(p.co2).toFixed(1)}" r="2.7" fill="#7C3AED" stroke="#fff" stroke-width="1"/>`;
+    });
+
+    legendSvg = `
+      <g font-size="10" font-weight="700">
+        <line x1="${padL}" y1="12" x2="${padL+14}" y2="12" stroke="#F97316" stroke-width="2.2"/><text x="${padL+17}" y="15" fill="#C2410C">주간</text>
+        <line x1="${padL+46}" y1="12" x2="${padL+60}" y2="12" stroke="#DC2626" stroke-width="2.8"/><text x="${padL+63}" y="15" fill="#B91C1C">T24</text>
+        <line x1="${padL+90}" y1="12" x2="${padL+104}" y2="12" stroke="#2563EB" stroke-width="2.2" stroke-dasharray="4 2"/><text x="${padL+107}" y="15" fill="#1D4ED8">야간</text>
+        <line x1="${padL+136}" y1="12" x2="${padL+150}" y2="12" stroke="#0D9488" stroke-width="2.2"/><text x="${padL+153}" y="15" fill="#0F766E">습도(40~100%)</text>
+        <line x1="${padL+235}" y1="12" x2="${padL+249}" y2="12" stroke="#7C3AED" stroke-width="2.2" stroke-dasharray="4 2"/><text x="${padL+252}" y="15" fill="#6D28D9">CO₂(300~1200ppm)</text>
+      </g>`;
+  } else {
+    // 모드 B: T24 · VPD(0.0~2.4 kPa) · K_total(0.35~1.20)
+    const vpdMax = Math.max(2.0, Math.ceil(Math.max(...pts.map(p => p.vpd)) * 2) / 2);
+    const yVpd = v => padT + plotH - (Math.min(vpdMax, Math.max(0, v)) / vpdMax) * plotH;
+    const ktMin = 0.35, ktMax = 1.20;
+    const yKt = v => padT + plotH - ((Math.min(ktMax, Math.max(ktMin, v)) - ktMin) / (ktMax - ktMin)) * plotH;
+
+    // 최적 VPD (0.75~1.15 kPa) 배경 밴드
+    const vBandTop = yVpd(Math.min(vpdMax, 1.15));
+    const vBandBot = yVpd(0.75);
+    gridSvg += `<rect x="${padL}" y="${vBandTop.toFixed(1)}" width="${plotW}" height="${Math.max(0, vBandBot - vBandTop).toFixed(1)}" fill="rgba(13,148,136,0.08)"/>`;
+
+    [0, 0.5, 1].forEach(frac => {
+      const yy = padT + plotH - frac * plotH;
+      const vTick = frac * vpdMax;
+      const kTick = ktMin + frac * (ktMax - ktMin);
+      rightAxisSvg += `<text x="${w - padR + 5}" y="${(yy + 3.5).toFixed(1)}" font-size="9.5" fill="#0D9488" font-weight="700" text-anchor="start">${vTick.toFixed(1)}</text>`;
+      rightAxisSvg += `<text x="${w - 4}" y="${(yy + 3.5).toFixed(1)}" font-size="9.5" fill="#2563EB" font-weight="700" text-anchor="end">${kTick.toFixed(2)}</text>`;
+    });
+    rightAxisSvg += `<text x="${w - padR + 5}" y="${padT - 10}" font-size="9" fill="#0D9488" font-weight="700">VPD</text>`;
+    rightAxisSvg += `<text x="${w - 4}" y="${padT - 10}" font-size="9" fill="#2563EB" font-weight="700" text-anchor="end">K_tot</text>`;
+
+    const mkPts = fn => pts.map((p, i) => `${xPos(i).toFixed(1)},${fn(p).toFixed(1)}`).join(" ");
+    linesSvg += `<polyline fill="none" stroke="#DC2626" stroke-width="2.6" points="${mkPts(p => yTemp(p.t24))}"/>`;
+    linesSvg += `<polyline fill="none" stroke="#0D9488" stroke-width="2.2" points="${mkPts(p => yVpd(p.vpd))}"/>`;
+    linesSvg += `<polyline fill="none" stroke="#2563EB" stroke-width="2.4" stroke-dasharray="5 3" points="${mkPts(p => yKt(p.ktotal))}"/>`;
+
+    pts.forEach((p, i) => {
+      const cx = xPos(i).toFixed(1);
+      dotsSvg += `<circle cx="${cx}" cy="${yTemp(p.t24).toFixed(1)}" r="3.4" fill="#DC2626" stroke="#fff" stroke-width="1.1"/>`;
+      dotsSvg += `<circle cx="${cx}" cy="${yVpd(p.vpd).toFixed(1)}" r="3.2" fill="#0D9488" stroke="#fff" stroke-width="1.1"/>`;
+      dotsSvg += `<circle cx="${cx}" cy="${yKt(p.ktotal).toFixed(1)}" r="3.3" fill="#2563EB" stroke="#fff" stroke-width="1.1"/>`;
+    });
+
+    legendSvg = `
+      <g font-size="10" font-weight="700">
+        <line x1="${padL}" y1="12" x2="${padL+14}" y2="12" stroke="#DC2626" stroke-width="2.6"/><text x="${padL+17}" y="15" fill="#B91C1C">T24 (℃)</text>
+        <line x1="${padL+76}" y1="12" x2="${padL+90}" y2="12" stroke="#0D9488" stroke-width="2.4"/><text x="${padL+93}" y="15" fill="#0F766E">VPD (kPa · 연청색 최적대)</text>
+        <line x1="${padL+235}" y1="12" x2="${padL+249}" y2="12" stroke="#2563EB" stroke-width="2.4" stroke-dasharray="4 2"/><text x="${padL+252}" y="15" fill="#1D4ED8">종합 K_total (0.35~1.20)</text>
+      </g>`;
+  }
+
+  let xLabelsSvg = "";
+  let hitZonesSvg = "";
+  const slotW = n === 1 ? plotW : (plotW / (n - 1));
+  pts.forEach((p, i) => {
+    const cx = xPos(i);
+    if(n <= 13 || i % 2 === 0 || i === n - 1){
+      xLabelsSvg += `<text x="${cx.toFixed(1)}" y="${h - 14}" font-size="10.5" fill="#334155" font-weight="700" text-anchor="middle">${escHtml(p.label)}</text>`;
+    }
+    if(active.envPreset === "fasd9s9p" && p.stageLabel){
+      const shortSt = p.stageLabel.split(" ")[0];
+      xLabelsSvg += `<text x="${cx.toFixed(1)}" y="${h - 3}" font-size="8.5" fill="#2563EB" font-weight="700" text-anchor="middle">${escHtml(shortSt)}</text>`;
+    }
+    const rx = Math.max(padL, cx - slotW / 2);
+    const rw = Math.min(w - padR, cx + slotW / 2) - rx;
+    hitZonesSvg += `<rect class="env-hover-hit" data-env-pt-idx="${i}" x="${rx.toFixed(1)}" y="${padT}" width="${Math.max(12, rw).toFixed(1)}" height="${plotH}" fill="transparent" style="cursor:crosshair"/>`;
+  });
+
+  host.innerHTML = `
+    <svg id="envChartSvg" viewBox="0 0 ${w} ${h}" role="img" aria-label="월별 실내 환경 시계열 꺾은선 그래프">
+      ${legendSvg}
+      <text x="${padL - 6}" y="${padT - 10}" font-size="9" fill="#475569" font-weight="700" text-anchor="end">℃</text>
+      ${gridSvg}
+      ${rightAxisSvg}
+      <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="#CBD5E1"/>
+      <line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="#CBD5E1"/>
+      <line id="envChartGuide" x1="0" y1="${padT}" x2="0" y2="${padT + plotH}" stroke="#2563EB" stroke-width="1.2" stroke-dasharray="3 3" opacity="0"/>
+      ${linesSvg}
+      ${dotsSvg}
+      ${xLabelsSvg}
+      ${hitZonesSvg}
+    </svg>`;
+
+  bindEnvChartTooltipEvents();
+}
+
+function bindEnvChartTooltipEvents(){
+  const svg = $("envChartSvg");
+  const wrap = $("envChartWrap");
+  const tt = $("envChartTooltip");
+  const guide = $("envChartGuide");
+  if(!svg || !wrap || !tt) return;
+
+  const showTip = (idx, clientX, clientY) => {
+    const p = envChartPointsCache[idx];
+    if(!p) return;
+    if(guide){
+      const n = envChartPointsCache.length;
+      const xPos = n === 1 ? (42 + (640 - 42 - 54) / 2) : (42 + (idx / (n - 1)) * (640 - 42 - 54));
+      guide.setAttribute("x1", xPos.toFixed(1));
+      guide.setAttribute("x2", xPos.toFixed(1));
+      guide.setAttribute("opacity", "0.85");
+    }
+    const stageTxt = p.stageLabel ? `<span>${escHtml(p.stageLabel)}</span>` : `<span>${p.wap}주차</span>`;
+    tt.innerHTML = `
+      <div class="tt-head"><span>${escHtml(p.label)} 실내 환경</span>${stageTxt}</div>
+      <div class="tt-grid">
+        <span class="tt-k">주간 / 야간</span><span class="tt-v">${p.tDay.toFixed(1)} / ${p.tNight.toFixed(1)} ℃</span>
+        <span class="tt-k">T24 / DIF</span><span class="tt-v">${p.t24.toFixed(1)} ℃ / ${p.dif >= 0 ? "+" : ""}${p.dif.toFixed(1)} ℃</span>
+        <span class="tt-k">습도 / VPD</span><span class="tt-v">${p.rh.toFixed(0)}% / ${p.vpd.toFixed(2)} kPa</span>
+        <span class="tt-k">CO₂ 농도</span><span class="tt-v">${Math.round(p.co2)} ppm</span>
+        <span class="tt-k">종합 K_total</span><span class="tt-v" style="color:#60A5FA">× ${p.ktotal.toFixed(3)}</span>
+      </div>`;
+    tt.hidden = false;
+
+    const wRect = wrap.getBoundingClientRect();
+    const ttW = tt.offsetWidth || 195;
+    const ttH = tt.offsetHeight || 110;
+    let left = (clientX - wRect.left) + 12;
+    if(left + ttW > wRect.width - 6){
+      left = Math.max(6, (clientX - wRect.left) - ttW - 12);
+    }
+    let top = (clientY - wRect.top) - ttH / 2;
+    top = Math.max(6, Math.min(wRect.height - ttH - 6, top));
+    tt.style.left = `${Math.round(left)}px`;
+    tt.style.top = `${Math.round(top)}px`;
+  };
+
+  const hideTip = () => {
+    tt.hidden = true;
+    if(guide) guide.setAttribute("opacity", "0");
+  };
+
+  svg.querySelectorAll(".env-hover-hit").forEach(el => {
+    const idx = Number(el.dataset.envPtIdx);
+    el.addEventListener("pointerenter", ev => showTip(idx, ev.clientX, ev.clientY));
+    el.addEventListener("pointermove", ev => showTip(idx, ev.clientX, ev.clientY));
+  });
+  svg.addEventListener("pointerleave", hideTip);
 }
 
 function renderEnvLightSummary(res){
@@ -3016,6 +3470,7 @@ function renderDashboard(origRes, adjRes){
     </tr>`;
 
   renderEnvLightSummary(origRes);
+  renderEnvChart();
   renderChart(origRes, aRes);
   renderWeeklyInputsAndCells(origRes, aRes);
   renderCalibTable(origRes, aRes);
@@ -3397,7 +3852,16 @@ $("mode").onchange = () => {
       $("calibBody").dataset.count = "";
       renderWeeklyInputsAndCells(null, null);
       updateSourceInfo();
-      runOriginalPreview("작기(정식일·수확 종료일) 변경을 3번 패널 DLI·광효율 및 원본 광량 예측 수확량에 즉시 반영했습니다.");
+      if($("envPreset") && $("envPreset").value === "fasd9s9p"){
+        active.envPreset = "fasd9s9p";
+        const mapped = buildFasd9s9pEnvMonths(active.start, active.harvestEnd);
+        envMonths = mapped.rows12;
+        renderEnvInputs();
+        runSimulation("작기 변경에 맞춰 FAS-D 9S-9P 생육단계별 실내 환경과 마스터플랜·수확량 그래프를 즉시 갱신했습니다.");
+      } else {
+        renderEnvChart();
+        runOriginalPreview("작기(정식일·수확 종료일) 변경을 3번 패널 DLI·광효율 및 원본 광량 예측 수확량에 즉시 반영했습니다.");
+      }
       saveStateToLocalStorage();
     }catch(e){
       $("errorBox").textContent = e.message;
@@ -3483,11 +3947,34 @@ $("baselineTargetBtn").onclick = () => {
   runOriginalPreview("목표 생산량을 무보광 생산량("+lastOrigSim.origBase.toFixed(2)+" kg/㎡)으로 채워 원본 광량 예측 수확량에 즉시 반영했습니다.");
 };
 
+document.querySelectorAll("[data-env-chart-mode]").forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll("[data-env-chart-mode]").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    active.envChartMode = btn.dataset.envChartMode || "tempRhCo2";
+    renderEnvChart();
+    saveStateToLocalStorage();
+  };
+});
+
 $("envPreset").onchange = () => {
   const key = $("envPreset").value;
-  envMonths = ENV_PRESETS[key].map(x => ({...x}));
+  active.envPreset = key;
+  if(key === "fasd9s9p"){
+    const startStr = ($("start") && $("start").value) || active.start;
+    const endStr = ($("harvestEnd") && $("harvestEnd").value) || active.harvestEnd;
+    const mapped = buildFasd9s9pEnvMonths(startStr, endStr);
+    envMonths = mapped.rows12;
+  } else {
+    envMonths = (ENV_PRESETS[key] || ENV_PRESETS.standard).map(x => ({...x}));
+  }
   renderEnvInputs();
-  markPhysDirty("계절 환경 프리셋을 좌측 입력표에 불러왔습니다. 「생리 보정 계수 반영 수확량 보정」 버튼을 눌러 우측 동적 lag·K_total 및 실질 수확량에 반영하세요.");
+  runSimulation(
+    key === "fasd9s9p"
+      ? "FAS-D 9S-9P 표준 제어 프리셋을 작기 생육단계(S1~S9)에 자동 매핑해 시계열 그래프 및 우측 마스터플랜을 즉시 갱신했습니다."
+      : "선택한 계절 환경 프리셋을 시계열 그래프와 우측 마스터플랜·수확량 그래프에 즉시 반영했습니다."
+  );
+  saveStateToLocalStorage();
 };
 
 $("applyBulkEnvBtn").onclick = () => {
@@ -3497,9 +3984,11 @@ $("applyBulkEnvBtn").onclick = () => {
     return;
   }
   $("errorBox").textContent = "";
+  active.envPreset = "custom";
   envMonths = Array.from({length:12}, ()=>makeEnvRow(t24, dif, rh, co2));
   renderEnvInputs();
-  markPhysDirty("전 월 T24·DIF·습도·CO₂를 좌측 입력표에 일괄 반영했습니다. 보정 버튼을 눌러 생리 보정 실질 수확량을 갱신하세요.");
+  runSimulation("전 월 T24·DIF·습도·CO₂ 일괄 적용값을 시계열 그래프와 우측 마스터플랜·수확량 그래프에 즉시 반영했습니다.");
+  saveStateToLocalStorage();
 };
 
 $("envInputsBody").oninput = e => {
@@ -3508,6 +3997,7 @@ $("envInputsBody").oninput = e => {
   const i = Number(idx);
   const val = e.target.value === "" ? NaN : Number(e.target.value);
   const row = envMonths[i];
+  if(row && row.stageTag) row.stageTag = "";
 
   if(key === "tDay" || key === "tNight"){
     row[key] = val;
@@ -3552,7 +4042,13 @@ $("envInputsBody").oninput = e => {
   const lagEl = $("envLagPreview_"+i);
   if(lagEl) lagEl.textContent = estimateStaticMonthLag(row.temp, baseCropLag) + "일";
 
-  markPhysDirty(`${i+1}월 실내 환경(T24=${Number.isFinite(row.temp)?row.temp:"-"}℃, VPD=${p.vpd.toFixed(2)}kPa)이 수정되었습니다. 보정 버튼을 눌러 동적 lag 및 실질 수확량을 갱신하세요.`);
+  renderEnvChart();
+  if(Number.isFinite(row.temp) && Number.isFinite(row.tDay) && Number.isFinite(row.tNight) && Number.isFinite(row.rh) && Number.isFinite(row.co2)){
+    runSimulation(`${i+1}월 실내 환경(T24=${row.temp}℃, VPD=${p.vpd.toFixed(2)}kPa, K_total=${p.ktotal.toFixed(3)}) 수정값을 시계열 그래프와 마스터플랜에 즉시 반영했습니다.`);
+    saveStateToLocalStorage();
+  } else {
+    markPhysDirty(`${i+1}월 실내 환경 입력값을 확인하세요.`);
+  }
 };
 
 $("weeklyBody").oninput = e => {
@@ -3597,34 +4093,85 @@ $("calibBody").oninput = e => {
   saveStateToLocalStorage();
 };
 
+function _normalizeCalibHeaderToken(raw){
+  return String(raw || "")
+    .replace(/^\ufeff/, "")
+    .trim()
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, "")
+    .replace(/\[[^\]]*\]/g, "")
+    .replace(/[\s\-\/]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
+
 function parseCalibCsvText(text){
   const lines = text.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
   if(!lines.length) throw Error("붙여넣거나 업로드한 CSV 내용이 비어 있습니다.");
   const periods = planRows(active.start, active.harvestEnd);
   let applied = 0;
 
+  const firstParts = lines[0].split(/[\t,;]+/).map(s => s.replace(/^"|"$/g,"").trim());
+  const p0Clean = firstParts[0] || "";
+  const hasHeader = firstParts.length >= 2 && isNaN(Number(p0Clean.replace(/[^0-9.-]/g,""))) && !/^\d{4}-\d{2}-\d{2}$/.test(p0Clean);
+
+  let colMap = null;
+  if(hasHeader){
+    colMap = { week: -1, date: -1, zone: -1, yActual: -1, wAvg: -1, mjOut: -1, tMean: -1 };
+    firstParts.forEach((hRaw, idx) => {
+      const h = _normalizeCalibHeaderToken(hRaw);
+      const hNoSt = h.startsWith("st_") ? h.slice(3) : h;
+      if(colMap.week < 0 && /^(week_no|week|wk|주차|주)$/.test(h)) colMap.week = idx;
+      else if(colMap.date < 0 && /^(date|start|timestamp|시작일|날짜|일자)$/.test(h)) colMap.date = idx;
+      else if(colMap.zone < 0 && /^(zone_id|zone|구역|작기)$/.test(h)) colMap.zone = idx;
+      else if(colMap.yActual < 0 && /^(y_actual|obs_kg|actual_yield|yield_actual|실측수확량|실측수확)$/.test(hNoSt)) colMap.yActual = idx;
+      else if(colMap.wAvg < 0 && /^(w_avg|obs_mass|fruit_weight_avg|avg_fruit_weight|실측단과중|단과중)$/.test(hNoSt)) colMap.wAvg = idx;
+      else if(colMap.mjOut < 0 && /^(mj_out|obs_mj|solar_mj|rad_mj|실측외부일사|실외일사|일사량)$/.test(hNoSt)) colMap.mjOut = idx;
+      else if(colMap.tMean < 0 && /^(t_mean|obs_t24|t_avg|temp_mean|t24|실측t24|평균온도)$/.test(hNoSt)) colMap.tMean = idx;
+    });
+  }
+
   lines.forEach((line, lineIdx) => {
+    if(hasHeader && lineIdx === 0) return;
     const parts = line.split(/[\t,;]+/).map(s => s.replace(/^"|"$/g,"").trim());
     if(parts.length < 2) return;
-    // 헤더행 건너뛰기
-    if(lineIdx === 0 && isNaN(Number(parts[0].replace(/[^0-9.-]/g,""))) && !/^\d{4}-\d{2}-\d{2}$/.test(parts[0])) return;
 
     let wIdx = -1;
-    const p0 = parts[0];
-    if(/^\d{4}-\d{2}-\d{2}$/.test(p0)){
-      const dt = dateValue(p0);
-      wIdx = periods.findIndex(p => dt >= p.at && dt < p.at + p.days * DAY);
+    if(colMap){
+      if(colMap.week >= 0 && parts[colMap.week]){
+        const wn = parseInt(String(parts[colMap.week]).replace(/[^0-9-]/g,""), 10);
+        if(Number.isInteger(wn) && wn >= 1 && wn <= periods.length) wIdx = wn - 1;
+      }
+      if(wIdx < 0 && colMap.date >= 0 && /^\d{4}-\d{2}-\d{2}/.test(String(parts[colMap.date] || ""))){
+        const dt = dateValue(String(parts[colMap.date]).slice(0, 10));
+        wIdx = periods.findIndex(p => dt >= p.at && dt < p.at + p.days * DAY);
+      }
     } else {
-      const wn = parseInt(p0.replace(/[^0-9-]/g,""), 10);
-      if(Number.isInteger(wn) && wn >= 1 && wn <= periods.length) wIdx = wn - 1;
+      const p0 = parts[0];
+      if(/^\d{4}-\d{2}-\d{2}/.test(p0)){
+        const dt = dateValue(p0.slice(0, 10));
+        wIdx = periods.findIndex(p => dt >= p.at && dt < p.at + p.days * DAY);
+      } else {
+        const wn = parseInt(p0.replace(/[^0-9-]/g,""), 10);
+        if(Number.isInteger(wn) && wn >= 1 && wn <= periods.length) wIdx = wn - 1;
+      }
     }
     if(wIdx < 0 || wIdx >= periods.length) return;
 
-    const toNum = s => (s === undefined || s === "" || s === "-") ? NaN : Number(s);
-    const obsKg = toNum(parts[1]);
-    const obsMass = toNum(parts[2]);
-    const obsMj = toNum(parts[3]);
-    const obsT24 = toNum(parts[4]);
+    const toNum = s => (s === undefined || s === "" || s === "-" || s === "null" || s === "NaN") ? NaN : Number(s);
+    let obsKg = NaN, obsMass = NaN, obsMj = NaN, obsT24 = NaN;
+    if(colMap){
+      obsKg = colMap.yActual >= 0 ? toNum(parts[colMap.yActual]) : NaN;
+      obsMass = colMap.wAvg >= 0 ? toNum(parts[colMap.wAvg]) : NaN;
+      obsMj = colMap.mjOut >= 0 ? toNum(parts[colMap.mjOut]) : NaN;
+      obsT24 = colMap.tMean >= 0 ? toNum(parts[colMap.tMean]) : NaN;
+    } else {
+      // 헤더 없는 붙여넣기 호환: [주차, (선택: 날짜), 실측수확량, 단과중, 일사, 평균온도]
+      const offset = (parts[1] && /^\d{4}-\d{2}-\d{2}/.test(parts[1])) ? 1 : 0;
+      obsKg = toNum(parts[1 + offset]);
+      obsMass = toNum(parts[2 + offset]);
+      obsMj = toNum(parts[3 + offset]);
+      obsT24 = toNum(parts[4 + offset]);
+    }
 
     if(Number.isFinite(obsKg)) calibRows[wIdx].obsKg = obsKg;
     if(Number.isFinite(obsMass)) calibRows[wIdx].obsMass = obsMass;
@@ -3638,7 +4185,7 @@ function parseCalibCsvText(text){
 $("applyCalibPasteBtn").onclick = () => {
   try{
     const n = parseCalibCsvText($("calibPasteBox").value);
-    if(n === 0) throw Error("인식된 유효 주차 데이터가 없습니다. '주차, 실측수확량(kg/㎡), 단과중(g)' 형식을 확인하세요.");
+    if(n === 0) throw Error("인식된 유효 주차 데이터가 없습니다. 'week_no, y_actual, w_avg' 또는 '주차, 실측수확량(kg/㎡), 단과중(g)' 형식을 확인하세요.");
     $("calibBody").dataset.count = "";
     runSimulation(`실측 데이터 ${n}개 주차를 불러와 MAE·RMSE 및 3곡선 대조 차트를 갱신했습니다.`);
     applyQuickCalibratedMl(lastAdjSim || lastOrigSim, { forceOverride: true });
@@ -3667,10 +4214,12 @@ $("calibCsvInput").onchange = async e => {
 
 $("downloadCalibTemplateBtn").onclick = () => {
   const periods = planRows(active.start, active.harvestEnd);
+  const cityRec = getCityRecord(active.city) || CITIES.nonsan;
+  const zoneLabel = cityRec.name ? `${cityRec.name}` : (active.city || "Zone_A");
   const lines = [
-    ["주차","시작일","실측수확량(kg/m2)","실측단과중(g)","실측외부일사(MJ/m2/일)","실측T24(C)"],
+    ["week_no","date","zone_id","y_actual","w_avg","mj_out","t_mean"],
     ...periods.map((p, i) => [
-      i+1, fmtDate(p.at),
+      i+1, fmtDate(p.at), zoneLabel,
       Number.isFinite(calibRows[i]?.obsKg) ? calibRows[i].obsKg : "",
       Number.isFinite(calibRows[i]?.obsMass) ? calibRows[i].obsMass : "",
       Number.isFinite(calibRows[i]?.obsMj) ? calibRows[i].obsMj : "",
@@ -3854,6 +4403,69 @@ function clearBrowserQuickMlState(opts={}){
   }
 }
 
+function _buildEnvelopeFields481(predictions, baseWeek, zoneId, repModel, biasFactor, mae, rmse, sourceTag){
+  const round4 = v => Math.round(Number(v || 0) * 10000) / 10000;
+  for(let i = 0; i < predictions.length; i++){
+    const row = predictions[i];
+    const futureIdx = Math.min(predictions.length - 1, i + 3);
+    row.y_pred_3_4w = round4(predictions[futureIdx]?.y_pred ?? row.y_pred);
+    const prevPred = i > 0 ? Number(predictions[i - 1].y_pred || 0) : Number(row.y_pred || 0);
+    row.yield_swing_delta = round4(Number(row.y_pred || 0) - prevPred);
+    const winStart = Math.max(0, i - 2);
+    const winSlice = predictions.slice(winStart, i + 1);
+    const ma3 = winSlice.reduce((s, r) => s + Number(r.y_pred || 0), 0) / Math.max(1, winSlice.length);
+    row.ma_3week = round4(ma3);
+    row.swing_index = ma3 > 1e-6 ? round4(Math.abs(row.yield_swing_delta) / ma3) : 0.0;
+  }
+  let shortTerm = predictions.filter(r => r.week_no > baseWeek && r.week_no <= baseWeek + 4);
+  if(shortTerm.length === 0 && predictions.length > 0){
+    shortTerm = predictions.slice(-Math.min(4, predictions.length));
+  }
+  const totalPred = predictions.reduce((s, r) => s + Number(r.y_pred || 0), 0);
+  const totalAdj = predictions.reduce((s, r) => s + Number(r.adj_kg || 0), 0);
+  const totalOrig = predictions.reduce((s, r) => s + Number(r.orig_kg || 0), 0);
+  const obsList = predictions.map(r => r.y_actual).filter(v => Number.isFinite(v));
+  const wAvgList = predictions.map(r => r.w_avg).filter(v => Number.isFinite(v));
+  const swingList = predictions.map(r => r.swing_index).filter(v => Number.isFinite(v));
+
+  return {
+    schema_version: "4.8.1",
+    source_app: "YieldPrediction",
+    generated_at: new Date().toISOString().slice(0, 19).replace("T", " "),
+    zone_id: zoneId,
+    zone: zoneId,
+    base_week: baseWeek,
+    rep_model: repModel,
+    model: repModel,
+    bias_factor: round4(biasFactor),
+    features_used: ["week_no","dli_daily","cum_pn_daily","cum_pn_8w","co2_ppm","t_mean","k_total","dyn_lag","w_avg","tr_index"],
+    metrics: {
+      rep_model: repModel,
+      mae,
+      rmse,
+      bias_factor: round4(biasFactor),
+      matched_obs_weeks: obsList.length
+    },
+    season_summary: {
+      zone_id: zoneId,
+      total_weeks: predictions.length,
+      base_week: baseWeek,
+      total_y_pred_kg_m2: round4(totalPred),
+      total_adj_kg_m2: round4(totalAdj),
+      total_orig_kg_m2: round4(totalOrig),
+      mean_w_avg_g: wAvgList.length ? Math.round((wAvgList.reduce((a,b)=>a+b,0)/wAvgList.length)*100)/100 : null,
+      mean_swing_index: swingList.length ? round4(swingList.reduce((a,b)=>a+b,0)/swingList.length) : 0.0
+    },
+    short_term_forecast: shortTerm,
+    season_forecast: predictions,
+    matched_obs_weeks: obsList.length,
+    mae,
+    rmse,
+    source: sourceTag,
+    predictions
+  };
+}
+
 function buildQuickCalibratedMlPayload(simRes, calibList){
   if(!simRes || !Array.isArray(simRes.harvest) || simRes.harvest.length === 0) return null;
 
@@ -3899,6 +4511,14 @@ function buildQuickCalibratedMlPayload(simRes, calibList){
     const det = simRes.detail?.[i];
     const kTotalRaw = origKg > 1e-6 ? (adjKg / origKg) : (det?.phys?.ktotal ?? 1.0);
     const dynLagRaw = h.dayCount > 0 ? h.avgLag : (det?.dynLag ?? simRes.c?.cropLag ?? 45);
+    const dliVal = Number.isFinite(det?.nat) ? (det.nat + (det.add || 0)) : 0;
+    const cumPnDaily = Math.round(dliVal * (det?.eff || 10) * 100) / 100;
+    const prevSlice = simRes.detail ? simRes.detail.slice(Math.max(0, i - 7), i + 1) : [];
+    const cumPn8w = Math.round(prevSlice.reduce((s, d) => s + ((d.nat || 0) + (d.add || 0)) * (d.eff || 10) * 7, 0) * 100) / 100;
+    const wAvgVal = (ob && Number.isFinite(ob.obsMass)) ? ob.obsMass : (Number.isFinite(h.predMass) ? h.predMass : null);
+    const tMeanVal = (ob && Number.isFinite(ob.obsT24)) ? ob.obsT24 : (det?.weekT24 ?? null);
+    const co2Val = det?.phys?.CO2 ?? null;
+    const trIndexVal = Math.round((Number(det?.phys?.rtr || 1.2) * 0.85) * 10000) / 10000;
 
     let yHat = 0;
     if(adjKg > 1e-6 || yActual !== null){
@@ -3916,10 +4536,11 @@ function buildQuickCalibratedMlPayload(simRes, calibList){
     }
 
     predictions.push({
-      week: wk,
+      zone_id: zoneName,
       week_no: wk,
-      start: startStr,
+      week: wk,
       date: startStr,
+      start: startStr,
       y_pred: yPredRounded,
       pred: yPredRounded,
       yield: yPredRounded,
@@ -3927,23 +4548,22 @@ function buildQuickCalibratedMlPayload(simRes, calibList){
       orig_kg: Math.round(origKg * 10000) / 10000,
       adj_kg: Math.round(adjKg * 10000) / 10000,
       k_total: Math.round(kTotalRaw * 10000) / 10000,
-      dyn_lag: Math.round(dynLagRaw * 100) / 100
+      dyn_lag: Math.round(dynLagRaw * 100) / 100,
+      dli_daily: Math.round(dliVal * 100) / 100,
+      cum_pn_daily: cumPnDaily,
+      cum_pn_8w: cumPn8w,
+      w_avg: wAvgVal !== null ? Math.round(wAvgVal * 100) / 100 : null,
+      t_mean: tMeanVal !== null ? Math.round(tMeanVal * 100) / 100 : null,
+      co2_ppm: co2Val !== null ? Math.round(co2Val * 10) / 10 : null,
+      tr_index: trIndexVal
     });
   });
 
   const mae = obsEvalCount > 0 ? Math.round((sumAbs / obsEvalCount) * 10000) / 10000 : null;
   const rmse = obsEvalCount > 0 ? Math.round(Math.sqrt(sumSq / obsEvalCount) * 10000) / 10000 : null;
+  const modelLabel = `Browser Quick-Calib (n=${matched.length}w, x${blendedRatio.toFixed(2)})`;
 
-  return {
-    zone: zoneName,
-    model: `Browser Quick-Calib (n=${matched.length}w, x${blendedRatio.toFixed(2)})`,
-    base_week: lastObsWeek,
-    matched_obs_weeks: matched.length,
-    mae,
-    rmse,
-    source: "browser_calib_csv",
-    predictions
-  };
+  return _buildEnvelopeFields481(predictions, lastObsWeek, zoneName, modelLabel, blendedRatio, mae, rmse, "browser_calib_csv");
 }
 
 function applyQuickCalibratedMl(simRes, opts={}){
@@ -3957,15 +4577,15 @@ function applyQuickCalibratedMl(simRes, opts={}){
   }
   const byWeek = new Map();
   payload.predictions.forEach(item => {
-    byWeek.set(item.week, item.y_pred);
+    byWeek.set(item.week_no || item.week, item.y_pred);
   });
   const nextVisible = (opts.preserveVisible && mlPredState.loaded) ? mlPredState.visible : true;
   mlPredState = {
     loaded: true,
     visible: nextVisible,
     source: "browser_calib_csv",
-    zone: payload.zone,
-    model: payload.model,
+    zone: payload.zone_id || payload.zone,
+    model: payload.rep_model || payload.model,
     fileName: "ml_pred.json",
     byWeek,
     rawCount: payload.predictions.length,
@@ -3982,50 +4602,58 @@ function applyQuickCalibratedMl(simRes, opts={}){
 }
 
 function buildExportableMlPayload(){
-  if(mlPredState.payload && Array.isArray(mlPredState.payload.predictions)) return mlPredState.payload;
+  if(mlPredState.payload && Array.isArray(mlPredState.payload.predictions)){
+    if(mlPredState.payload.schema_version) return mlPredState.payload;
+  }
   if(!mlPredState.loaded || mlPredState.byWeek.size === 0) return null;
   const sim = lastAdjSim || lastOrigSim;
   const harv = sim?.harvest || [];
   const metrics = computeMlMetrics(harv.length || rows.length);
+  const zoneId = mlPredState.zone || "Zone_A";
   const predictions = Array.from(mlPredState.byWeek.entries())
     .sort((a, b) => a[0] - b[0])
     .map(([wk, yPred]) => {
       const h = harv[wk - 1];
+      const det = sim?.detail?.[wk - 1];
       const ob = calibRows[wk - 1];
       const startStr = h ? fmtDate(h.at) : "";
       const rounded = Math.round(yPred * 10000) / 10000;
       return {
-        week: wk,
+        zone_id: zoneId,
         week_no: wk,
-        start: startStr,
+        week: wk,
         date: startStr,
+        start: startStr,
         y_pred: rounded,
         pred: rounded,
         yield: rounded,
         y_actual: (ob && Number.isFinite(ob.obsKg)) ? Math.round(ob.obsKg * 10000) / 10000 : null,
         orig_kg: h ? Math.round(h.origKg * 10000) / 10000 : null,
-        adj_kg: h ? Math.round(h.adjKg * 10000) / 10000 : null
+        adj_kg: h ? Math.round(h.adjKg * 10000) / 10000 : null,
+        w_avg: (ob && Number.isFinite(ob.obsMass)) ? Math.round(ob.obsMass * 100) / 100 : (h && Number.isFinite(h.predMass) ? Math.round(h.predMass * 100) / 100 : null),
+        t_mean: (ob && Number.isFinite(ob.obsT24)) ? Math.round(ob.obsT24 * 100) / 100 : (det?.weekT24 ?? null),
+        co2_ppm: det?.phys?.CO2 ?? null
       };
     });
-  return {
-    zone: mlPredState.zone || "",
-    model: mlPredState.model || "ML Model",
-    mae: Number.isFinite(metrics.mae) ? Math.round(metrics.mae * 10000) / 10000 : null,
-    rmse: Number.isFinite(metrics.rmse) ? Math.round(metrics.rmse * 10000) / 10000 : null,
-    source: mlPredState.source || "external_json",
-    predictions
-  };
+  const obsWeeks = predictions.filter(p => p.y_actual !== null).map(p => p.week_no);
+  const baseWk = obsWeeks.length ? obsWeeks[obsWeeks.length - 1] : predictions.length;
+  const mae = Number.isFinite(metrics.mae) ? Math.round(metrics.mae * 10000) / 10000 : null;
+  const rmse = Number.isFinite(metrics.rmse) ? Math.round(metrics.rmse * 10000) / 10000 : null;
+  return _buildEnvelopeFields481(predictions, baseWk, zoneId, mlPredState.model || "ML Model", 1.0, mae, rmse, mlPredState.source || "external_json");
 }
 
 function parseMlPredictionsJson(data, sourceLabel){
   const root = Array.isArray(data) ? { predictions: data } : data;
-  if(!root || typeof root !== "object" || !Array.isArray(root.predictions)){
-    throw Error("predictions 배열이 포함된 올바른 ML 예측 JSON 형식이 아닙니다.");
+  const predList = (root && typeof root === "object")
+    ? (Array.isArray(root.predictions) ? root.predictions : (Array.isArray(root.season_forecast) ? root.season_forecast : null))
+    : null;
+  if(!predList){
+    throw Error("predictions 또는 season_forecast 배열이 포함된 올바른 ML 예측 JSON 형식이 아닙니다.");
   }
   const byWeek = new Map();
-  root.predictions.forEach(item => {
+  predList.forEach(item => {
     if(!item || typeof item !== "object") return;
-    const rawWeek = item.week !== undefined ? item.week : item.week_no;
+    const rawWeek = item.week_no !== undefined ? item.week_no : item.week;
     const wNum = Math.round(Number(rawWeek));
     const rawPred = item.y_pred !== undefined ? item.y_pred : (item.pred !== undefined ? item.pred : item.yield);
     const yPred = Number(rawPred);
@@ -4034,18 +4662,23 @@ function parseMlPredictionsJson(data, sourceLabel){
     }
   });
   if(byWeek.size === 0){
-    throw Error("유효한 주차(week 또는 week_no)와 예측값(y_pred) 데이터를 찾을 수 없습니다.");
+    throw Error("유효한 주차(week_no 또는 week)와 예측값(y_pred) 데이터를 찾을 수 없습니다.");
   }
+  const metricsObj = (root.metrics && typeof root.metrics === "object") ? root.metrics : {};
+  const rawZone = root.zone_id !== undefined ? root.zone_id : root.zone;
+  const rawModel = root.rep_model !== undefined ? root.rep_model : (root.model !== undefined ? root.model : metricsObj.rep_model);
+  const rawMae = root.mae !== undefined ? root.mae : metricsObj.mae;
+  const rawRmse = root.rmse !== undefined ? root.rmse : metricsObj.rmse;
   return {
     source: root.source === "browser_calib_csv" ? "browser_calib_csv" : "external_json",
-    zone: typeof root.zone === "string" ? root.zone.trim() : "",
-    model: typeof root.model === "string" ? root.model.trim() : "ML Model",
+    zone: typeof rawZone === "string" ? rawZone.trim() : "",
+    model: typeof rawModel === "string" ? rawModel.trim() : "ML Model",
     fileName: sourceLabel || "ml_pred.json",
     byWeek,
-    rawCount: root.predictions.length,
+    rawCount: predList.length,
     payload: root,
-    mae: Number.isFinite(Number(root.mae)) ? Number(root.mae) : null,
-    rmse: Number.isFinite(Number(root.rmse)) ? Number(root.rmse) : null
+    mae: (rawMae !== null && rawMae !== undefined && Number.isFinite(Number(rawMae))) ? Number(rawMae) : null,
+    rmse: (rawRmse !== null && rawRmse !== undefined && Number.isFinite(Number(rawRmse))) ? Number(rawRmse) : null
   };
 }
 
@@ -4305,12 +4938,20 @@ function applySavedSnapshot(d, opts={}){
     const effVal = (Number.isFinite(parsedEff) && parsedEff >= 0.1 && parsedEff <= 30) ? parsedEff : fallbackEff;
     return {mj:r.mj, lag:r.lag, eff:effVal, lightEdited:!!r.lightEdited, effEdited:!!r.effEdited};
   });
+  if($("envPreset") && active.envPreset && (active.envPreset === "fasd9s9p" || ENV_PRESETS[active.envPreset])){
+    $("envPreset").value = active.envPreset;
+  }
+  if(active.envChartMode){
+    document.querySelectorAll("[data-env-chart-mode]").forEach(b => {
+      b.classList.toggle("active", b.dataset.envChartMode === active.envChartMode);
+    });
+  }
   if(Array.isArray(d.envMonths) && d.envMonths.length===12){
     envMonths = d.envMonths.map(x => {
       const t24 = Number.isFinite(x.temp) ? x.temp : 22;
       const tDay = Number.isFinite(x.tDay) ? x.tDay : Math.round((t24 + 2.25) * 10) / 10;
       const tNight = Number.isFinite(x.tNight) ? x.tNight : Math.round((t24 - 2.25) * 10) / 10;
-      return { temp: t24, tDay, tNight, rh: x.rh, co2: x.co2 };
+      return { temp: t24, tDay, tNight, rh: x.rh, co2: x.co2, stageTag: x.stageTag || "" };
     });
   }
   if(Array.isArray(d.calibRows)){

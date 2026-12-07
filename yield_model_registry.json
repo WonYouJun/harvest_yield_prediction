@@ -1,0 +1,157 @@
+{
+  "schema_version": "4.8.1",
+  "source_app": "YieldPrediction",
+  "description": "토마토 수확량 예측 SW 모델 레지스트리 · 피처 순서 · 홀드아웃 윈도우 · 하이퍼파라미터 설정 (텍사스 통합 마스터코드 4.6·4.8 정렬)",
+  "target": "y_actual",
+  "common_join_keys": [
+    "zone_id",
+    "week_no",
+    "timestamp",
+    "date"
+  ],
+  "features_order": [
+    "ma_3week",
+    "dli_daily",
+    "nat_dli",
+    "add_dli",
+    "mj_out",
+    "eff_w",
+    "t_day",
+    "t_night",
+    "t_mean",
+    "dif",
+    "rh_mean",
+    "vpd_mean",
+    "co2_ppm",
+    "rtr",
+    "k_vpd",
+    "k_temp",
+    "k_co2",
+    "k_light",
+    "k_total",
+    "dyn_lag",
+    "sink_part",
+    "ss_ratio",
+    "fruit_load",
+    "adj_kg_sim",
+    "orig_kg_sim",
+    "cum_pn_8w",
+    "cum_pn_daily",
+    "tr_index",
+    "w_avg",
+    "lagged_dli_7w",
+    "lagged_temp_7w"
+  ],
+  "holdout_window": {
+    "short_term_horizon_weeks": 4,
+    "holdout_weeks": 4,
+    "cv_strategy": "kfold",
+    "cv_folds_small": 3,
+    "cv_folds_standard": 5,
+    "small_sample_cv_threshold": 10,
+    "min_train_samples": 4,
+    "min_hgb_safe_samples": 6,
+    "random_state": 42
+  },
+  "selection_policy": {
+    "default_model": "auto",
+    "default_metric": "mae",
+    "supported_models": [
+      "auto",
+      "rf",
+      "hgb"
+    ],
+    "supported_metrics": [
+      "mae",
+      "rmse"
+    ]
+  },
+  "hyperparameters": {
+    "RandomForestRegressor": {
+      "n_estimators": 200,
+      "max_depth": 6,
+      "min_samples_leaf_max": 2,
+      "random_state": 42,
+      "pure_py_fallback": {
+        "n_estimators": 80,
+        "max_depth": 5
+      }
+    },
+    "HistGradientBoostingRegressor": {
+      "min_safe_samples": 6,
+      "small_sample_threshold": 20,
+      "small_sample": {
+        "max_iter": 60,
+        "learning_rate": 0.06,
+        "max_depth": 3,
+        "max_leaf_nodes": 7,
+        "min_samples_leaf_min": 2,
+        "min_samples_leaf_max": 5,
+        "l2_regularization": 2.0,
+        "max_bins_max": 64,
+        "early_stopping": false
+      },
+      "standard": {
+        "max_iter": 120,
+        "learning_rate": 0.06,
+        "max_depth": 4,
+        "max_leaf_nodes": 15,
+        "min_samples_leaf_min": 3,
+        "min_samples_leaf_max": 10,
+        "l2_regularization": 1.0,
+        "max_bins_max": 128,
+        "early_stopping": false
+      },
+      "random_state": 42
+    }
+  },
+  "master_variables_4_6_4_8": [
+    "dli_daily",
+    "cum_pn_8w",
+    "cum_pn_daily",
+    "co2_ppm",
+    "co2_supply_daily",
+    "t_mean",
+    "stem_diameter",
+    "leaf_count",
+    "flower_count_truss",
+    "fruit_load",
+    "y_actual",
+    "y_target",
+    "grade_distribution",
+    "brix_variance",
+    "stem_elong_weekly",
+    "ec_diff_feed_drain",
+    "vwc",
+    "truss_no",
+    "flower_date",
+    "pai_score",
+    "w_avg",
+    "y_pred_3_4w",
+    "co2_drawdown_rate",
+    "tr_index",
+    "lagged_dli_7w",
+    "lagged_temp_7w",
+    "yield_swing_delta",
+    "ma_3week",
+    "swing_index"
+  ],
+  "legacy_aliases": {
+    "cum_p_n_8w": "cum_pn_8w",
+    "cumpn8w": "cum_pn_8w",
+    "tr_ratio": "tr_index",
+    "st_tr_ratio": "st_tr_index",
+    "st_cum_p_n_8w": "st_cum_pn_8w",
+    "t_avg": "t_mean",
+    "temp_mean": "t_mean",
+    "obs_t24": "t_mean",
+    "t24": "t_mean",
+    "fruit_weight_avg": "w_avg",
+    "avg_fruit_weight": "w_avg",
+    "obs_mass": "w_avg",
+    "co2_mean": "co2_ppm",
+    "obs_kg": "y_actual",
+    "zone": "zone_id",
+    "week": "week_no"
+  }
+}
