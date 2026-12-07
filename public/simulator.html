@@ -1180,8 +1180,9 @@ footer{text-align:center;padding:24px 16px;color:#64748B;font-size:12px}
             • <code>K_temp · K_rtr · K_dif</code>: <code>T_opt = clamp(17.5, 25.5, 16.5 + 0.25 × DLI)</code>, <code>RTR = T_opt / T24</code>. 적정 RTR(<code>0.90~1.10</code>) 구간에서 상향 가점(최대 <code>1.035</code>)<br>
             • <code>K_co2</code>: <code>CO₂ &gt; 400 ppm</code> 시 최대 <code>+14%</code> 포화 촉진, <code>K_light</code>: 고광량(<code>DLI &gt; 26</code>) 광포화 단일 감쇠<br>
             • <code>K_total = clamp(0.35, 1.15, K_vpd × K_temp × K_rtr × K_dif × K_co2 × K_light)</code><br><br>
-            <b>4) 초기 1~3화방 동화산물 분배율 곡선 (Sink Partitioning) &amp; Source-Sink 부하</b><br>
+            <b>4) 초기 1~3화방 동화산물 분배율 곡선 (Sink Partitioning) · 적심 후 비대 감쇠 · Source-Sink 부하</b><br>
             • 첫 수확 개시 후 1~4주차 과실 분배율: <code>0.30 → 0.55 → 0.80 → 1.00</code> (이후 전 기간 <code>1.00</code>)<br>
+            • 적심 후 잔여 화방 비대 전환율: <code>harvestEnd - lag</code>(또는 적심일) 이후 <code>1.00</code> → 수확 종료일 당일 <code>0.35</code> 선형 감쇠 (종료 직전 광량 이월 반영)<br>
             • <code>Source/Sink 비율 = 주간 과실 동화산물(g/㎡) / (화방별 착과수 × 재식밀도 × 주당 화방발달속도 × 목표 단과중 × 분배율)</code><br>
             • 비율 <code>&lt; 0.85</code> 시 과실 부하 과다 경고 및 단과중 감소 예측 반영<br><br>
             <b>5) 실측 기반 주차별 광효율 역산 캘리브레이션 (<code>η_calibrated</code>)</b><br>
@@ -2034,14 +2035,21 @@ function calculateMasterplan(c, weekRows, envByMonth, obsRows=[]){
     let dynLagSum = 0;
     for(let j=0; j<p.days; j++){
       const dt = p.at + j * DAY;
-      if(dt < firstSet || dt > toppingLimit) continue;
+      if(dt < firstSet || dt > harvestEnd) continue;
       const lagDays = useDynLag ? calcDynamicLagFromLookup(dt, gddTarget, getDayT24) : r.lag;
-      const harvDt = dt + lagDays * DAY;
-      if(harvDt <= harvestEnd){
-        if(harvDt < firstHarvDt) firstHarvDt = harvDt;
-        eligibleDayRecords.push({ dt, lagDays, harvDt, weekIdx: i, monthIdx: new Date(dt).getUTCMonth() });
-        dynLagSum += lagDays;
+      const rawHarvDt = dt + lagDays * DAY;
+      const isPostLag = rawHarvDt > harvestEnd;
+      const decayStartDt = Math.min(toppingLimit, harvestEnd - lagDays * DAY);
+      let lateDecay = 1.0;
+      if(dt > decayStartDt){
+        const spanDays = Math.max(1, (harvestEnd - decayStartDt) / DAY);
+        const daysToEnd = Math.max(0, (harvestEnd - dt) / DAY);
+        lateDecay = 0.35 + (1.0 - 0.35) * (daysToEnd / spanDays);
       }
+      const harvDt = isPostLag ? dt : rawHarvDt;
+      if(!isPostLag && rawHarvDt < firstHarvDt) firstHarvDt = rawHarvDt;
+      eligibleDayRecords.push({ dt, lagDays, rawHarvDt, harvDt, isPostLag, lateDecay, weekIdx: i, monthIdx: new Date(dt).getUTCMonth() });
+      dynLagSum += lagDays;
     }
 
     const eligibleDays = eligibleDayRecords.length;
@@ -2058,30 +2066,45 @@ function calculateMasterplan(c, weekRows, envByMonth, obsRows=[]){
     };
   });
 
-  // 2차 패스: 첫 수확 개시일(firstHarvDt) 기준 초기 1~3화방 Sink Partitioning 분배율 부여 (0.30 → 0.55 → 0.80 → 1.00)
+  if(!Number.isFinite(firstHarvDt)){
+    for(const recs of preDays){
+      if(recs.length > 0){ firstHarvDt = recs[0].harvDt; break; }
+    }
+  }
+
+  // 2차 패스: 첫 수확 개시일(firstHarvDt) 기준 초기 1~3화방 Sink 분배율 + 적심 후 잔여 화방 비대 감쇠율(lateDecay) 부여
   detail.forEach((r, i) => {
     const recs = preDays[i];
     let sinkSum = 0;
+    let decaySum = 0;
+    let yieldFactorSum = 0;
     recs.forEach(rec => {
-      const hWeekOffset = Number.isFinite(firstHarvDt) ? Math.floor((rec.harvDt - firstHarvDt) / (7 * DAY)) : 99;
+      const hWeekOffset = (!rec.isPostLag && Number.isFinite(firstHarvDt))
+        ? Math.floor((rec.harvDt - firstHarvDt) / (7 * DAY))
+        : 99;
       rec.sinkPart = !useSink ? 1.0 : (hWeekOffset <= 0 ? 0.30 : hWeekOffset === 1 ? 0.55 : hWeekOffset === 2 ? 0.80 : 1.00);
+      rec.yieldFactor = rec.sinkPart * rec.lateDecay;
       sinkSum += rec.sinkPart;
+      decaySum += rec.lateDecay;
+      yieldFactorSum += rec.yieldFactor;
     });
     r.dayRecords = recs;
     r.avgSinkPart = r.eligibleDays > 0 ? sinkSum / r.eligibleDays : 1.0;
-    // 무보광 원본 예측 수확량 (Sink 분배율 반영)
-    r.base = r.q * r.eligibleDays * r.weekEffRate * r.avgSinkPart;
+    r.avgLateDecay = r.eligibleDays > 0 ? decaySum / r.eligibleDays : 1.0;
+    r.avgYieldFactor = r.eligibleDays > 0 ? yieldFactorSum / r.eligibleDays : 1.0;
+    // 무보광 원본 예측 수확량 (Sink 분배율 및 적심 후 비대 감쇠 반영)
+    r.base = r.q * r.eligibleDays * r.weekEffRate * r.avgYieldFactor;
   });
 
   // 3차 패스: 목표 수량 달성을 위한 필요 보광량(r.add) 배분 (DLI 상한 내)
   const baseSum = detail.reduce((s,r)=>s+r.base, 0);
-  const maxSum = detail.reduce((s,r)=>s+(r.q+r.available)*r.eligibleDays*r.weekEffRate*r.avgSinkPart, 0);
+  const maxSum = detail.reduce((s,r)=>s+(r.q+r.available)*r.eligibleDays*r.weekEffRate*r.avgYieldFactor, 0);
   const goal = Math.min(Math.max(baseSum, c.target), maxSum);
 
   let lo = 0, hi = c.ceiling;
   for(let iter=0; iter<70; iter++){
     const mid = (lo + hi) / 2;
-    const kg = detail.reduce((s,r)=>s+(r.q + Math.min(r.available, Math.max(0, mid - r.q)))*r.eligibleDays*r.weekEffRate*r.avgSinkPart, 0);
+    const kg = detail.reduce((s,r)=>s+(r.q + Math.min(r.available, Math.max(0, mid - r.q)))*r.eligibleDays*r.weekEffRate*r.avgYieldFactor, 0);
     if(kg < goal) lo = mid; else hi = mid;
   }
   const level = (lo + hi) / 2;
@@ -2097,7 +2120,7 @@ function calculateMasterplan(c, weekRows, envByMonth, obsRows=[]){
     r.hours = c.ppfd > 0 ? r.add / (c.ppfd * 0.0036) : 0;
     r.totalDli = r.nat + r.add;
     r.phys = calcPhysiology(r.weekT24, r.weekRh, r.weekCo2, { dif: r.weekDif, dli: r.q + r.add });
-    r.kg = (r.q + r.add) * r.eligibleDays * r.weekEffRate * r.avgSinkPart;
+    r.kg = (r.q + r.add) * r.eligibleDays * r.weekEffRate * r.avgYieldFactor;
     r.adjBase = r.base * r.phys.ktotal;
     r.adjKg = r.kg * r.phys.ktotal;
     r.deltaKg = r.adjKg - r.kg;
@@ -2107,7 +2130,7 @@ function calculateMasterplan(c, weekRows, envByMonth, obsRows=[]){
     if(r.eligibleDays > 0){
       const sourceGrams = r.adjKg * 1000;
       const trussPerWeek = Math.max(0.65, Math.min(1.25, 0.95 + (r.weekT24 - 20) * 0.035));
-      const sinkDemandGrams = c.fruitsPerTruss * c.plantDensity * trussPerWeek * (r.eligibleDays / 7) * c.mass * r.avgSinkPart;
+      const sinkDemandGrams = c.fruitsPerTruss * c.plantDensity * trussPerWeek * (r.eligibleDays / 7) * c.mass * r.avgYieldFactor;
       r.ssRatio = sinkDemandGrams > 0 ? sourceGrams / sinkDemandGrams : 1.0;
       r.predMass = r.ssRatio < 0.85
         ? c.mass * Math.max(0.55, Math.pow(r.ssRatio / 0.85, 0.55))
@@ -2137,6 +2160,7 @@ function calculateMasterplan(c, weekRows, envByMonth, obsRows=[]){
     addDliWeighted: 0,
     dliWeighted: 0,
     effWeighted: 0,
+    lateDecayWeighted: 0,
     t24Weighted: 0,
     origBase: 0,
     origKg: 0,
@@ -2159,13 +2183,14 @@ function calculateMasterplan(c, weekRows, envByMonth, obsRows=[]){
         const t24Day = getDayT24(dt);
         const difDay = Number.isFinite(em.tDay) && Number.isFinite(em.tNight) ? em.tDay - em.tNight : 4.5;
         const physDay = calcPhysiology(t24Day, em.rh, em.co2, { dif: difDay, dli: r.q + r.add });
-        const dayOrigBase = r.q * r.weekEffRate * rec.sinkPart;
-        const dayOrigKg = (r.q + r.add) * r.weekEffRate * rec.sinkPart;
+        const dayOrigBase = r.q * r.weekEffRate * rec.yieldFactor;
+        const dayOrigKg = (r.q + r.add) * r.weekEffRate * rec.yieldFactor;
         monthly[m].eligibleDays += 1;
         monthly[m].natDliWeighted += r.nat;
         monthly[m].addDliWeighted += r.add;
         monthly[m].dliWeighted += r.totalDli;
         monthly[m].effWeighted += r.eff;
+        monthly[m].lateDecayWeighted += rec.lateDecay;
         monthly[m].t24Weighted += t24Day;
         monthly[m].origBase += dayOrigBase;
         monthly[m].origKg += dayOrigKg;
@@ -2206,16 +2231,16 @@ function calculateMasterplan(c, weekRows, envByMonth, obsRows=[]){
       const idx = Math.floor((rec.harvDt - start) / DAY / 7);
       if(idx >= 0 && idx < harvest.length){
         const physDay = rec.physDay || r.phys;
-        const unitDayAdj = ((r.q + r.add) / 1000) * rec.sinkPart * physDay.ktotal;
-        const dBase = r.q * r.weekEffRate * rec.sinkPart;
-        const dKg = (r.q + r.add) * r.weekEffRate * rec.sinkPart;
+        const unitDayAdj = ((r.q + r.add) / 1000) * rec.yieldFactor * physDay.ktotal;
+        const dBase = r.q * r.weekEffRate * rec.yieldFactor;
+        const dKg = (r.q + r.add) * r.weekEffRate * rec.yieldFactor;
         const h = harvest[idx];
         h.origBase += dBase;
         h.origKg += dKg;
         h.adjKg += dKg * physDay.ktotal;
         h.unitAdj += unitDayAdj;
         h.lagSum += rec.lagDays;
-        h.sinkSum += rec.sinkPart;
+        h.sinkSum += rec.yieldFactor;
         h.massSum += r.predMass;
         h.dayCount += 1;
         h.unitBySetWeek[wi] = (h.unitBySetWeek[wi] || 0) + unitDayAdj;
@@ -2935,7 +2960,7 @@ function renderWeeklyInputsAndCells(origRes, adjRes){
       }
       setTxt("wk_nat_"+i, v.nat.toFixed(2));
       setTxt("wk_add_"+i, v.eligibleDays ? `${v.add.toFixed(2)} (${v.hours.toFixed(1)}h)` : "산정 제외");
-      setTxt("wk_sink_"+i, v.eligibleDays ? v.avgSinkPart.toFixed(2) : "-");
+      setTxt("wk_sink_"+i, v.eligibleDays ? (v.avgLateDecay < 0.995 ? `${v.avgYieldFactor.toFixed(2)} (적심)` : v.avgSinkPart.toFixed(2)) : "-");
       setHtml("wk_orig_"+i, renderYieldCell(v.kg, origRes.c.area));
       if(sameRange && adjRes.detail[i]){
         const va = adjRes.detail[i];
@@ -3409,13 +3434,15 @@ function renderDashboard(origRes, adjRes){
     const avgNat = mo.eligibleDays > 0 ? mo.natDliWeighted / mo.eligibleDays : 0;
     const avgAdd = mo.eligibleDays > 0 ? mo.addDliWeighted / mo.eligibleDays : 0;
     const avgMonthEff = mo.eligibleDays > 0 ? mo.effWeighted / mo.eligibleDays : 0;
+    const avgLateDecay = mo.eligibleDays > 0 ? mo.lateDecayWeighted / mo.eligibleDays : 1;
+    const decayNote = avgLateDecay < 0.995 ? ` · 전환 ${(avgLateDecay * 100).toFixed(0)}%` : "";
 
     const hasAdj = !!(ma && ma.days > 0);
     if(!hasAdj){
       return `<tr>
         <td><b>${mo.month+1}월</b></td>
         <td>${mo.eligibleDays} / ${mo.days}</td>
-        <td>${mo.eligibleDays ? `<b>${avgDli.toFixed(2)}</b><br><small style="color:#5e746b">${avgNat.toFixed(1)}+${avgAdd.toFixed(1)} · η=${avgMonthEff.toFixed(2)}</small>` : "-"}</td>
+        <td>${mo.eligibleDays ? `<b>${avgDli.toFixed(2)}</b><br><small style="color:#5e746b">${avgNat.toFixed(1)}+${avgAdd.toFixed(1)} · η=${avgMonthEff.toFixed(2)}${decayNote}</small>` : "-"}</td>
         <td colspan="8" style="text-align:center;color:#8a510c">보정 버튼 클릭 대기</td>
         <td>${renderYieldCell(mo.origKg, curArea)}</td>
         <td style="color:#8a510c">보정 대기</td>
@@ -3434,7 +3461,7 @@ function renderDashboard(origRes, adjRes){
     return `<tr>
       <td><b>${mo.month+1}월</b></td>
       <td>${mo.eligibleDays} / ${mo.days}</td>
-      <td>${mo.eligibleDays ? `<b>${avgDli.toFixed(2)}</b><br><small style="color:#5e746b">${avgNat.toFixed(1)}+${avgAdd.toFixed(1)} · η=${avgMonthEff.toFixed(2)}</small>` : "-"}</td>
+      <td>${mo.eligibleDays ? `<b>${avgDli.toFixed(2)}</b><br><small style="color:#5e746b">${avgNat.toFixed(1)}+${avgAdd.toFixed(1)} · η=${avgMonthEff.toFixed(2)}${decayNote}</small>` : "-"}</td>
       <td>${p.T.toFixed(1)}℃ / ${p.dif>=0?"+":""}${p.dif.toFixed(1)} / ${p.RH}% / ${p.CO2}</td>
       <td><span class="tag ${vpdTag}">${p.vpd.toFixed(2)}</span></td>
       <td><span class="tag ${rtrTag}">${p.rtr.toFixed(2)}</span></td>
