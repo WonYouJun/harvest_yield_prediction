@@ -806,10 +806,328 @@ footer{text-align:center;padding:24px 16px;color:#64748B;font-size:12px}
   .stats,.grid2{grid-template-columns:1fr}
   .stats .stat:last-child:nth-child(odd){grid-column:auto}
 }
+.report-modal{
+  position:fixed;
+  inset:0;
+  z-index:1050;
+  background:rgba(15,23,42,0.62);
+  backdrop-filter:blur(2px);
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  padding:16px;
+}
+.report-modal[hidden]{display:none}
+.report-modal-card{
+  width:min(1060px, 96vw);
+  max-height:94vh;
+  background:#F1F5F9;
+  border:1px solid #CBD5E1;
+  border-radius:14px;
+  box-shadow:0 24px 60px rgba(15,23,42,0.34);
+  display:flex;
+  flex-direction:column;
+  overflow:hidden;
+}
+.report-modal-bar{
+  background:#FFFFFF;
+  border-bottom:1px solid #CBD5E1;
+  padding:12px 16px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  flex-wrap:wrap;
+  flex-shrink:0;
+}
+.report-modal-bar-left{
+  display:flex;
+  flex-direction:column;
+  gap:6px;
+}
+.report-modal-title{
+  font-size:15px;
+  font-weight:800;
+  color:#1E3A8A;
+}
+.report-opt-row{
+  display:flex;
+  align-items:center;
+  gap:12px;
+  flex-wrap:wrap;
+}
+.report-opt-check{
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  font-size:12px;
+  font-weight:600;
+  color:#334155;
+  cursor:pointer;
+  user-select:none;
+}
+.report-opt-check input{
+  width:auto;
+  margin:0;
+  accent-color:#2563EB;
+}
+.report-modal-bar-right{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  flex-wrap:wrap;
+}
+.report-scroll-body{
+  overflow:auto;
+  padding:18px;
+  flex:1 1 auto;
+}
+.report-paper{
+  background:#FFFFFF;
+  color:#0F172A;
+  border:1px solid #CBD5E1;
+  border-radius:10px;
+  box-shadow:0 4px 18px rgba(15,23,42,0.08);
+  padding:26px 28px;
+  max-width:960px;
+  margin:0 auto;
+  font-size:12.5px;
+  line-height:1.5;
+}
+.report-doc-header{
+  border-bottom:2.5px solid #1E3A8A;
+  padding-bottom:14px;
+  margin-bottom:18px;
+  display:flex;
+  justify-content:space-between;
+  align-items:flex-end;
+  gap:14px;
+  flex-wrap:wrap;
+}
+.report-doc-kicker{
+  font-size:11px;
+  font-weight:700;
+  color:#2563EB;
+  letter-spacing:0.03em;
+  margin-bottom:3px;
+}
+.report-doc-h1{
+  margin:0;
+  font-size:21px;
+  font-weight:800;
+  color:#0F172A;
+  letter-spacing:-0.01em;
+}
+.report-doc-sub{
+  margin:4px 0 0;
+  font-size:12px;
+  color:#475569;
+}
+.report-doc-meta{
+  text-align:right;
+  font-size:11.5px;
+  color:#475569;
+  line-height:1.6;
+}
+.report-doc-meta strong{color:#1E3A8A}
+.report-section{
+  margin-bottom:20px;
+}
+.report-section:last-child{margin-bottom:0}
+.report-h2{
+  margin:0 0 10px;
+  font-size:14px;
+  font-weight:800;
+  color:#1E3A8A;
+  padding-left:9px;
+  border-left:3.5px solid #2563EB;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+}
+.report-h2 small{
+  font-size:11px;
+  font-weight:600;
+  color:#64748B;
+}
+.report-kpi-grid{
+  display:grid;
+  grid-template-columns:repeat(5, minmax(0, 1fr));
+  gap:8px;
+}
+.report-kpi{
+  border:1px solid #CBD5E1;
+  border-radius:9px;
+  background:#F8FAFC;
+  padding:10px 10px 9px;
+  display:flex;
+  flex-direction:column;
+  gap:3px;
+  font-variant-numeric:tabular-nums;
+}
+.report-kpi.gain{background:#EFF6FF;border-color:#93C5FD}
+.report-kpi.alert{background:#FEF2F2;border-color:#FCA5A5}
+.report-kpi.calib{background:#FBF5EF;border-color:#E6CFB8}
+.report-kpi-title{font-size:10.5px;font-weight:700;color:#475569}
+.report-kpi-main{font-size:16.5px;font-weight:800;color:#0F172A;line-height:1.2}
+.report-kpi.gain .report-kpi-main{color:#1D4ED8}
+.report-kpi.alert .report-kpi-main{color:#B91C1C}
+.report-kpi-sub{font-size:10.5px;color:#475569;line-height:1.35}
+.report-kpi-area{
+  margin-top:4px;
+  padding-top:4px;
+  border-top:1px dashed #CBD5E1;
+  font-size:11px;
+  font-weight:700;
+  color:#1E3A8A;
+}
+.report-meta-grid{
+  display:grid;
+  grid-template-columns:repeat(2, minmax(0, 1fr));
+  gap:10px;
+}
+.report-kv-table{
+  width:100%;
+  border-collapse:collapse;
+  font-size:11.5px;
+  border:1px solid #CBD5E1;
+}
+.report-kv-table th{
+  background:#F1F5F9;
+  color:#334155;
+  text-align:left;
+  padding:5px 8px;
+  border:1px solid #E2E8F0;
+  font-weight:700;
+  width:42%;
+}
+.report-kv-table td{
+  background:#FFFFFF;
+  color:#0F172A;
+  padding:5px 8px;
+  border:1px solid #E2E8F0;
+  font-variant-numeric:tabular-nums;
+}
+.report-callout{
+  margin-top:9px;
+  padding:9px 12px;
+  border-radius:8px;
+  font-size:11.8px;
+  line-height:1.55;
+}
+.report-callout.info{background:#EFF6FF;border:1px solid #BFDBFE;color:#1E3A8A}
+.report-callout.warn{background:#FEF2F2;border:1px solid #FECACA;color:#991B1B}
+.report-callout.ml{background:#F5F3FF;border:1px solid #DDD6FE;color:#5B21B6}
+.report-charts-2col{
+  display:grid;
+  grid-template-columns:repeat(2, minmax(0, 1fr));
+  gap:10px;
+  margin-bottom:10px;
+}
+.report-chart-card{
+  border:1px solid #E2E8F0;
+  border-radius:8px;
+  padding:8px 8px 6px;
+  background:#FFFFFF;
+}
+.report-chart-caption{
+  font-size:11px;
+  font-weight:700;
+  color:#1E3A8A;
+  margin-bottom:4px;
+}
+.report-table-wrap{
+  overflow-x:auto;
+}
+.report-table{
+  width:100%;
+  border-collapse:collapse;
+  font-size:10.8px;
+  font-variant-numeric:tabular-nums;
+}
+.report-table th{
+  background:#EFF6FF;
+  color:#1E3A8A;
+  border:1px solid #CBD5E1;
+  padding:5px 5px;
+  font-weight:700;
+  text-align:center;
+  white-space:nowrap;
+}
+.report-table td{
+  border:1px solid #E2E8F0;
+  padding:4px 5px;
+  text-align:right;
+  color:#0F172A;
+  white-space:nowrap;
+}
+.report-table td.c{text-align:center}
+.report-table td.l{text-align:left}
+.report-table tbody tr:nth-child(even) td{background:#F8FAFC}
+.report-table tfoot td{
+  background:#EFF6FF;
+  color:#1E3A8A;
+  font-weight:800;
+  border-top:2px solid #93C5FD;
+}
+.report-footer{
+  margin-top:18px;
+  padding-top:10px;
+  border-top:1px solid #CBD5E1;
+  display:flex;
+  justify-content:space-between;
+  gap:10px;
+  font-size:10.5px;
+  color:#64748B;
+  flex-wrap:wrap;
+}
+@media(max-width:840px){
+  .report-kpi-grid{grid-template-columns:repeat(2, minmax(0, 1fr))}
+  .report-meta-grid,.report-charts-2col{grid-template-columns:1fr}
+  .report-paper{padding:16px}
+}
 @media print{
+  @page{size:A4;margin:11mm}
+  body{-webkit-print-color-adjust:exact;print-color-adjust:exact;background:#FFFFFF!important}
   .left-col,button,.tabs,.mobile-accordion-bar{display:none!important}
   .layout{grid-template-columns:1fr}
   .scroll,.weekly-collapsible.is-collapsed{max-height:none;overflow:visible;display:block!important}
+  body.printing-report > *:not(#reportModal){display:none!important}
+  body.printing-report #reportModal{
+    position:static!important;
+    inset:auto!important;
+    background:#FFFFFF!important;
+    backdrop-filter:none!important;
+    padding:0!important;
+    display:block!important;
+    overflow:visible!important;
+  }
+  body.printing-report .report-modal-card{
+    width:100%!important;
+    max-width:none!important;
+    max-height:none!important;
+    border:none!important;
+    border-radius:0!important;
+    box-shadow:none!important;
+    background:#FFFFFF!important;
+    overflow:visible!important;
+  }
+  body.printing-report .report-modal-bar{display:none!important}
+  body.printing-report .report-scroll-body{padding:0!important;overflow:visible!important}
+  body.printing-report .report-paper{
+    max-width:none!important;
+    border:none!important;
+    border-radius:0!important;
+    box-shadow:none!important;
+    padding:0!important;
+  }
+  body.printing-report .report-section{break-inside:avoid;page-break-inside:avoid}
+  body.printing-report .report-section.allow-break{break-inside:auto;page-break-inside:auto}
+  body.printing-report .report-table thead{display:table-header-group}
+  body.printing-report .report-table tr{break-inside:avoid;page-break-inside:avoid}
+  body.printing-report .report-kpi-grid{grid-template-columns:repeat(5, minmax(0, 1fr))}
+  body.printing-report .report-charts-2col{grid-template-columns:repeat(2, minmax(0, 1fr))}
 }
 </style>
 </head>
@@ -821,6 +1139,7 @@ footer{text-align:center;padding:24px 16px;color:#64748B;font-size:12px}
   </div>
   <div class="header-badges">
     <span id="simBadge" class="pill ok">시뮬레이션 최신 반영</span>
+    <button id="openReportBtn" type="button" class="btn-primary" style="background:#1E3A8A">📄 보고서 출력</button>
     <button id="csvBtn" type="button" class="btn-primary">마스터플랜 CSV 다운로드</button>
     <button id="saveJsonBtn" type="button" class="btn-subtle">계획 저장(JSON)</button>
     <button id="loadJsonBtn" type="button" class="btn-subtle">계획 불러오기</button>
@@ -1294,6 +1613,30 @@ footer{text-align:center;padding:24px 16px;color:#64748B;font-size:12px}
     <div class="env-chart-modal-svg-wrap" id="envChartModalWrap">
       <div id="envChartModalSvgHost"></div>
       <div id="envChartModalTooltip" class="env-chart-tooltip" hidden></div>
+    </div>
+  </div>
+</div>
+
+<div id="reportModal" class="report-modal" hidden role="dialog" aria-modal="true" aria-labelledby="reportModalTitle">
+  <div class="report-modal-card">
+    <div class="report-modal-bar">
+      <div class="report-modal-bar-left">
+        <span id="reportModalTitle" class="report-modal-title">생리보정 수확량 시뮬레이션 보고서 미리보기</span>
+        <div class="report-opt-row">
+          <label class="report-opt-check"><input type="checkbox" id="rptOptEnv" checked> 월별 실내 환경 그래프·표</label>
+          <label class="report-opt-check"><input type="checkbox" id="rptOptCharts" checked> 수확량 비교 그래프</label>
+          <label class="report-opt-check"><input type="checkbox" id="rptOptWeekly" checked> 주별 세부 수확 일정</label>
+          <label class="report-opt-check"><input type="checkbox" id="rptOptFormula"> 생리 보정 수식 요약</label>
+        </div>
+      </div>
+      <div class="report-modal-bar-right">
+        <button type="button" id="printReportBtn" class="btn-primary">🖨️ 인쇄 / PDF 저장</button>
+        <button type="button" id="downloadReportHtmlBtn" class="btn-subtle">⬇️ HTML 보고서 저장</button>
+        <button type="button" id="closeReportModalBtn" class="env-chart-modal-close">✕ 닫기</button>
+      </div>
+    </div>
+    <div class="report-scroll-body">
+      <div id="reportPrintArea" class="report-paper"></div>
     </div>
   </div>
 </div>
@@ -5062,6 +5405,568 @@ $("csvBtn").onclick = () => {
     ? "CSV 다운로드 완료 (직전 생리 보정 확정 기준입니다. 최신 보정이 필요하면 보정 버튼 클릭 후 다시 다운로드하세요)."
     : "마스터플랜 CSV 파일을 다운로드했습니다.";
 };
+
+const ENV_PRESET_LABELS = {
+  standard: "국내 표준 스마트온실",
+  fasd9s9p: "FAS-D 9S-9P 표준 제어 (작기 자동 매핑)",
+  optimal: "이상적 환경제어",
+  truss16: "16작기 트러스트 표준",
+  humidWinter: "겨울 과습/저온 관리",
+  hotDry: "여름 고온·건조 스트레스",
+  custom: "사용자 직접 편집 / 일괄 적용"
+};
+
+function getReportOptions(){
+  return {
+    includeEnv: $("rptOptEnv") ? !!$("rptOptEnv").checked : true,
+    includeCharts: $("rptOptCharts") ? !!$("rptOptCharts").checked : true,
+    includeWeekly: $("rptOptWeekly") ? !!$("rptOptWeekly").checked : true,
+    includeFormula: $("rptOptFormula") ? !!$("rptOptFormula").checked : false
+  };
+}
+
+function buildReportBodyHtml(opts){
+  const origRes = lastOrigSim;
+  const aRes = lastAdjSim || lastOrigSim;
+  if(!origRes || !aRes){
+    return `<div style="padding:32px;text-align:center;color:#64748B">시뮬레이션 계산 결과가 없습니다. 먼저 시뮬레이션을 실행해 주세요.</div>`;
+  }
+  const o = { includeEnv: true, includeCharts: true, includeWeekly: true, includeFormula: false, ...(opts || {}) };
+  const co = origRes.c;
+  const ca = aRes.c;
+  const curArea = co.area;
+  const curPyeong = curArea / PYEONG_TO_M2;
+  const cityRec = getCityRecord(active.city) || CITIES.nonsan;
+  const scLabel = isCustomCityId(active.city) ? "실측 기상 CSV 원시(1.0x)" : (SCENARIO_LABELS[active.solarScenario] || "평년");
+  const envPresetLabel = ENV_PRESET_LABELS[active.envPreset || "standard"] || String(active.envPreset || "표준");
+  const effProfileLabel = EFF_PROFILE_LABELS[active.effProfile || "flat"] || "연중 기준값 고정";
+  const generatedAt = formatNowStamp();
+
+  const areaKgOrig = origRes.origTotal * curArea;
+  const areaKgAdj = aRes.adjTotal * curArea;
+  const diffKg = aRes.adjTotal - aRes.origTotal;
+  const diffTotalKg = diffKg * curArea;
+  const diffPct = aRes.origTotal > 0 ? (diffKg / aRes.origTotal * 100) : 0;
+  const cs = aRes.calibStats;
+  const firstHarvStr = Number.isFinite(origRes.firstHarvDt) ? fmtDate(origRes.firstHarvDt) : "-";
+
+  const activeAdjMonths = aRes.monthly.filter(m => m.eligibleDays > 0);
+  const worstMonth = activeAdjMonths.slice().sort((a, b) => a.phys.ktotal - b.phys.ktotal)[0];
+  const bestMonth = activeAdjMonths.slice().sort((a, b) => b.phys.ktotal - a.phys.ktotal)[0];
+  const diagText = worstMonth
+    ? `최저 효율 구간은 <b>${worstMonth.month + 1}월</b> (K_total=${worstMonth.phys.ktotal.toFixed(3)}, VPD=${worstMonth.phys.vpd.toFixed(2)} kPa, RTR=${worstMonth.phys.rtr.toFixed(2)})이며, 최고 효율 구간은 <b>${bestMonth.month + 1}월</b> (K_total=${bestMonth.phys.ktotal.toFixed(3)}, RTR=${bestMonth.phys.rtr.toFixed(2)})입니다.`
+    : "선택된 작기 내에 착과~수확 산정일수가 존재하지 않습니다.";
+
+  const sinkWarnHtml = aRes.overloadWeeks > 0
+    ? `<div class="report-callout warn"><b>과실 부하(Sink Overload) 경고:</b> ${aRes.overloadWeeks}개 주차에서 주당 착과 부하(${ca.fruitsPerTruss}개/주 × ${ca.plantDensity}주/㎡) 대비 동화산물(Source) 비율이 85% 미만으로 하락했습니다 (최저 ${Math.round(aRes.minSsRatio * 100)}%, 평균 단과중 ${ca.mass}g → ${aRes.avgPredMass.toFixed(1)}g 예측). 적과 또는 보광·CO₂ 보강을 권장합니다.</div>`
+    : "";
+
+  const dirtyWarnHtml = isPhysDirty
+    ? `<div class="report-callout warn"><b>참고:</b> 3번 패널 실내 환경 입력값이 변경된 뒤 「생리 보정 계수 반영 수확량 보정」 버튼이 아직 눌리지 않아, 생리 보정 수치는 직전 확정 보정 기준으로 출력되었습니다.</div>`
+    : "";
+
+  const showMl = mlPredState.loaded && mlPredState.visible;
+  let mlCalloutHtml = "";
+  if(mlPredState.loaded){
+    const mlMetrics = computeMlMetrics(origRes.harvest.length);
+    const mlSumUnit = Array.from(mlPredState.byWeek.entries())
+      .filter(([wk]) => wk >= 1 && wk <= origRes.harvest.length)
+      .reduce((s, [, v]) => s + (Number.isFinite(v) ? v : 0), 0);
+    const mlTag = [mlPredState.zone, mlPredState.model].filter(Boolean).join(" · ") || mlPredState.fileName || "ML Model";
+    const mlErr = mlMetrics.obsCount > 0
+      ? ` · 실측 ${mlMetrics.obsCount}주 대비 MAE=${mlMetrics.mae.toFixed(3)} / RMSE=${mlMetrics.rmse.toFixed(3)} kg/㎡`
+      : "";
+    mlCalloutHtml = `<div class="report-callout ml"><b>외부 ML 예측 연동 정보:</b> [${escHtml(mlTag)}] · 매칭 ${mlMetrics.matchedWeeks}주 · ML 누적 예측 <b>${num(mlSumUnit, 2)} kg/㎡ (${formatMassAuto(mlSumUnit * curArea)})</b>${mlErr}</div>`;
+  }
+
+  // 월별 실내 환경 시계열 (그래프 2종 + 요약 표)
+  let envSectionHtml = "";
+  if(o.includeEnv){
+    const timeline = getActiveCropMonthsTimeline(co.start, co.harvestEnd);
+    const envPts = timeline.map(item => {
+      const row = envMonths[item.monthIdx] || makeEnvRow(22, 4.5, 70, 700);
+      const t24 = Number.isFinite(row.temp) ? row.temp : 22;
+      const tDay = Number.isFinite(row.tDay) ? row.tDay : Math.round((t24 + 2.25) * 10) / 10;
+      const tNight = Number.isFinite(row.tNight) ? row.tNight : Math.round((t24 - 2.25) * 10) / 10;
+      const dif = tDay - tNight;
+      const rh = Number.isFinite(row.rh) ? Math.min(100, Math.max(5, row.rh)) : 70;
+      const co2 = Number.isFinite(row.co2) ? Math.max(150, row.co2) : 400;
+      const dli = getMonthLiveDliForChart(item.monthIdx);
+      const phys = calcPhysiology(t24, rh, co2, { dif, dli });
+      const stageSpec = active.envPreset === "fasd9s9p" ? getFasd9s9pStageSpec(item.monthIdx, item.wap) : null;
+      const estLag = estimateStaticMonthLag(t24, co.cropLag);
+      return {
+        ...item,
+        tDay, tNight, t24, dif, rh, co2,
+        vpd: phys.vpd,
+        ktotal: phys.ktotal,
+        estLag,
+        stageLabel: stageSpec ? `${stageSpec.stageTag} (${stageSpec.stageDesc})` : (row.stageTag || "-")
+      };
+    });
+    const svgEnvA = envPts.length
+      ? buildEnvChartSvgMarkup(envPts, "tempRhCo2", { svgId: "rptEnvSvgA", guideId: "rptEnvGuideA", w: 640, h: 236, padL: 42, padR: 54, padT: 30, padB: 34, large: false })
+      : "";
+    const svgEnvB = envPts.length
+      ? buildEnvChartSvgMarkup(envPts, "t24VpdKt", { svgId: "rptEnvSvgB", guideId: "rptEnvGuideB", w: 640, h: 236, padL: 42, padR: 54, padT: 30, padB: 34, large: false })
+      : "";
+    const envRowsHtml = envPts.map(p => `
+      <tr>
+        <td class="c"><b>${escHtml(p.label)}</b></td>
+        <td class="l">${escHtml(p.stageLabel)}</td>
+        <td>${p.tDay.toFixed(1)}</td>
+        <td>${p.tNight.toFixed(1)}</td>
+        <td><b>${p.t24.toFixed(1)}</b></td>
+        <td>${p.dif >= 0 ? "+" : ""}${p.dif.toFixed(1)}</td>
+        <td>${p.rh.toFixed(0)}%</td>
+        <td>${p.vpd.toFixed(2)}</td>
+        <td>${Math.round(p.co2)}</td>
+        <td>${p.estLag}일</td>
+        <td><b>${p.ktotal.toFixed(3)}</b></td>
+      </tr>`).join("");
+
+    envSectionHtml = `
+      <section class="report-section">
+        <h2 class="report-h2">3. 월별 실내 환경 시계열 및 제어 기준 <small>${escHtml(envPresetLabel)}</small></h2>
+        ${envPts.length ? `
+        <div class="report-charts-2col">
+          <div class="report-chart-card">
+            <div class="report-chart-caption">월별 실내 환경 추이 · 온도(주간/T24/야간) · 습도 · CO₂</div>
+            ${svgEnvA}
+          </div>
+          <div class="report-chart-card">
+            <div class="report-chart-caption">월별 실내 환경 추이 · T24 · VPD(최적대) · 종합 K_total</div>
+            ${svgEnvB}
+          </div>
+        </div>
+        <div class="report-table-wrap">
+          <table class="report-table">
+            <thead>
+              <tr>
+                <th>월</th>
+                <th>생육단계 / 비고</th>
+                <th>주간(℃)</th>
+                <th>야간(℃)</th>
+                <th>T24(℃)</th>
+                <th>DIF(℃)</th>
+                <th>습도(%)</th>
+                <th>VPD(kPa)</th>
+                <th>CO₂(ppm)</th>
+                <th>예상 lag</th>
+                <th>K_total</th>
+              </tr>
+            </thead>
+            <tbody>${envRowsHtml}</tbody>
+          </table>
+        </div>` : `<p style="color:#64748B">표시할 활성 월 데이터가 없습니다.</p>`}
+      </section>`;
+  }
+
+  // 수확량 비교 그래프 (주별 3곡선 + 월별 막대)
+  let chartsSectionHtml = "";
+  if(o.includeCharts){
+    chartsSectionHtml = `
+      <section class="report-section">
+        <h2 class="report-h2">4. 수확량 비교 그래프 <small>원본 예측(청색) vs 생리 보정(녹색) vs 실측(갈색)${showMl ? " vs ML 예측(보라)" : ""}</small></h2>
+        ${renderWeekly3CurveSvg(origRes, aRes)}
+        ${renderMonthlyBarSvg(origRes, aRes)}
+      </section>`;
+  }
+
+  // 월별 마스터플랜 비교표
+  let sumDays = 0, sumElig = 0, sumOrig = 0, sumAdj = 0, sumDliW = 0;
+  const monthlyRowsHtml = origRes.monthly.map((mo, idx) => {
+    const ma = aRes.monthly[idx];
+    sumDays += mo.days; sumElig += mo.eligibleDays; sumOrig += mo.origKg;
+    if(ma && ma.days > 0) sumAdj += ma.adjKg;
+    sumDliW += mo.dliWeighted;
+    if(mo.days === 0) return "";
+    const avgDli = mo.eligibleDays > 0 ? mo.dliWeighted / mo.eligibleDays : 0;
+    const avgNat = mo.eligibleDays > 0 ? mo.natDliWeighted / mo.eligibleDays : 0;
+    const avgAdd = mo.eligibleDays > 0 ? mo.addDliWeighted / mo.eligibleDays : 0;
+    const avgEff = mo.eligibleDays > 0 ? mo.effWeighted / mo.eligibleDays : 0;
+    const hasAdj = !!(ma && ma.days > 0);
+    const p = hasAdj ? ma.phys : null;
+    const dKg = hasAdj ? (ma.adjKg - mo.origKg) : 0;
+    const dPct = (hasAdj && mo.origKg > 0) ? (dKg / mo.origKg * 100) : 0;
+    return `
+      <tr>
+        <td class="c"><b>${mo.month + 1}월</b></td>
+        <td class="c">${mo.eligibleDays}/${mo.days}</td>
+        <td>${mo.eligibleDays ? `${avgDli.toFixed(1)} (${avgNat.toFixed(1)}+${avgAdd.toFixed(1)})` : "-"}</td>
+        <td>${mo.eligibleDays ? avgEff.toFixed(2) : "-"}</td>
+        <td>${p ? p.T.toFixed(1) : "-"}</td>
+        <td>${p ? p.vpd.toFixed(2) : "-"}</td>
+        <td>${p ? p.rtr.toFixed(2) : "-"}</td>
+        <td>${p ? p.kvpd.toFixed(3) : "-"}</td>
+        <td>${p ? p.ktemp.toFixed(3) : "-"}</td>
+        <td>${p ? p.kco2.toFixed(3) : "-"}</td>
+        <td>${p ? p.klight.toFixed(3) : "-"}</td>
+        <td><b>${p ? p.ktotal.toFixed(3) : "-"}</b></td>
+        <td>${mo.origKg.toFixed(2)} (${formatMassAuto(mo.origKg * curArea)})</td>
+        <td><b>${hasAdj ? `${ma.adjKg.toFixed(2)} (${formatMassAuto(ma.adjKg * curArea)})` : "-"}</b></td>
+        <td style="color:${dKg >= 0 ? "#1D4ED8" : "#B91C1C"};font-weight:700">${hasAdj ? `${dKg >= 0 ? "+" : ""}${dKg.toFixed(2)} (${dPct >= 0 ? "+" : ""}${dPct.toFixed(1)}%)` : "-"}</td>
+      </tr>`;
+  }).join("");
+  const avgTotalDli = sumElig > 0 ? sumDliW / sumElig : 0;
+
+  // 주별 세부 수확 일정 표 (선택)
+  let weeklySectionHtml = "";
+  if(o.includeWeekly){
+    const sameHarv = aRes.harvest.length === origRes.harvest.length && ca.start === co.start && ca.harvestEnd === co.harvestEnd;
+    const hasAnyObs = calibRows.some(x => Number.isFinite(x?.obsKg));
+    const weeklyRowsHtml = origRes.detail.map((d, i) => {
+      const hOrig = origRes.harvest[i];
+      const hAdj = sameHarv ? aRes.harvest[i] : null;
+      const obsVal = calibRows[i]?.obsKg;
+      const mlVal = mlPredState.loaded ? mlPredState.byWeek.get(i + 1) : undefined;
+      const wkEndMs = Number.isFinite(d.end) ? d.end : (hOrig && Number.isFinite(hOrig.end) ? hOrig.end : (d.at + Math.max(0, (d.days || 1) - 1) * DAY));
+      return `
+        <tr>
+          <td class="c">${i + 1}주</td>
+          <td class="c">${fmtDate(d.at)}~${fmtDate(wkEndMs).slice(5)}</td>
+          <td class="c">${d.eligibleDays}/${d.days}</td>
+          <td>${d.effMj.toFixed(1)}</td>
+          <td>${d.weekT24.toFixed(1)}</td>
+          <td>${d.dynLag.toFixed(0)}일</td>
+          <td>${d.eff.toFixed(2)}</td>
+          <td>${(d.nat + d.add).toFixed(1)}</td>
+          <td>${d.phys.ktotal.toFixed(3)}</td>
+          <td>${Number.isFinite(d.predMass) ? d.predMass.toFixed(1) : "-"}</td>
+          <td>${hOrig ? hOrig.origKg.toFixed(2) : d.kg.toFixed(2)}</td>
+          <td><b>${hAdj ? hAdj.adjKg.toFixed(2) : "-"}</b></td>
+          <td>${hAdj ? hAdj.cumAdj.toFixed(2) : "-"}</td>
+          ${hasAnyObs ? `<td>${Number.isFinite(obsVal) ? obsVal.toFixed(2) : "-"}</td>` : ""}
+          ${mlPredState.loaded ? `<td>${Number.isFinite(mlVal) ? mlVal.toFixed(2) : "-"}</td>` : ""}
+        </tr>`;
+    }).join("");
+
+    weeklySectionHtml = `
+      <section class="report-section allow-break">
+        <h2 class="report-h2">6. 주별 세부 광량 · 동적 성숙일수 · 수확 일정 <small>총 ${origRes.detail.length}주 · 수확 기준(kg/㎡)</small></h2>
+        <div class="report-table-wrap">
+          <table class="report-table">
+            <thead>
+              <tr>
+                <th>주차</th>
+                <th>기간</th>
+                <th>산정</th>
+                <th>일사(MJ)</th>
+                <th>T24(℃)</th>
+                <th>lag</th>
+                <th>η_w</th>
+                <th>총DLI</th>
+                <th>K_total</th>
+                <th>단과중(g)</th>
+                <th>원본(kg/㎡)</th>
+                <th>보정(kg/㎡)</th>
+                <th>누적(kg/㎡)</th>
+                ${hasAnyObs ? "<th>실측(kg/㎡)</th>" : ""}
+                ${mlPredState.loaded ? "<th>ML예측(kg/㎡)</th>" : ""}
+              </tr>
+            </thead>
+            <tbody>${weeklyRowsHtml}</tbody>
+          </table>
+        </div>
+      </section>`;
+  }
+
+  // 수식 요약 (선택)
+  let formulaSectionHtml = "";
+  if(o.includeFormula){
+    formulaSectionHtml = `
+      <section class="report-section">
+        <h2 class="report-h2">7. 적용 생리 보정 · GDD · Source-Sink 모델 요약</h2>
+        <div class="formula-box" style="font-size:11.2px">
+          • <b>VPD (Tetens):</b> SVP = 0.61078 × exp((17.27 × T24) / (T24 + 237.3)), VPD = SVP × (1 - RH/100)<br>
+          • <b>동적 성숙일수 (GDD lag):</b> GDD_day = max(1.5, min(28.5, T24) - 8.5), GDD_target = 525 × (기준성숙일수 / 45)<br>
+          • <b>종합 생리 가중치 (K_total ∈ [0.35, 1.15]):</b> K_vpd × K_temp × K_rtr × K_dif × K_co2 × K_light (단일 통합 연산)<br>
+          • <b>초기 분배율 및 적심 마감 모델:</b> 첫 수확 1~4주 분배율 0.30 → 0.55 → 0.80 → 1.00 / 적심 후 ~ 종료 14일 전 1.12배 집중 비대, 종료 14일간 1.12 → 0.50배 선형 감쇠
+        </div>
+      </section>`;
+  }
+
+  return `
+    <div class="report-doc-header">
+      <div>
+        <div class="report-doc-kicker">LMH-TOMATO-PLANNER v3.0 · 온실환경연구실</div>
+        <h1 class="report-doc-h1">생리보정 수확량 시뮬레이션 보고서</h1>
+        <p class="report-doc-sub">${escHtml(cityRec.name)} · ${escHtml(scLabel)} · 작기 ${escHtml(co.start)} ~ ${escHtml(co.harvestEnd)} (${origRes.totalDays}일)</p>
+      </div>
+      <div class="report-doc-meta">
+        <div>재배면적: <strong>${num(curArea, 0)} ㎡ (${num(curPyeong, 0)} 평)</strong></div>
+        <div>환경 프리셋: <strong>${escHtml(envPresetLabel)}</strong></div>
+        <div>출력 일시: ${escHtml(generatedAt)}</div>
+      </div>
+    </div>
+
+    <section class="report-section">
+      <h2 class="report-h2">1. 핵심 수확량 및 생리 보정 요약 (KPI)</h2>
+      <div class="report-kpi-grid">
+        <div class="report-kpi">
+          <span class="report-kpi-title">원본 광량 예측</span>
+          <strong class="report-kpi-main">${num(origRes.origTotal, 2)} kg/㎡</strong>
+          <span class="report-kpi-sub">무보광 ${num(origRes.origBase, 1)} · 보광 ${num(Math.max(0, origRes.origTotal - origRes.origBase), 1)}</span>
+          <span class="report-kpi-area">전체 ${formatMassAuto(areaKgOrig)}</span>
+        </div>
+        <div class="report-kpi ${diffKg >= 0 ? "gain" : "alert"}">
+          <span class="report-kpi-title">생리 보정 실질 수확량</span>
+          <strong class="report-kpi-main">${num(aRes.adjTotal, 2)} kg/㎡</strong>
+          <span class="report-kpi-sub">목표(${num(ca.target, 1)}) 대비 ${aRes.adjTotal >= ca.target ? "달성" : "미달"}</span>
+          <span class="report-kpi-area">전체 ${formatMassAuto(areaKgAdj)}</span>
+        </div>
+        <div class="report-kpi ${diffKg >= 0 ? "gain" : "alert"}">
+          <span class="report-kpi-title">생리 보정 증감</span>
+          <strong class="report-kpi-main">${diffKg >= 0 ? "+" : ""}${num(diffKg, 2)} kg/㎡</strong>
+          <span class="report-kpi-sub">원본 대비 ${diffPct >= 0 ? "+" : ""}${num(diffPct, 1)}%</span>
+          <span class="report-kpi-area">${formatMassAuto(diffTotalKg, { signed: true })}</span>
+        </div>
+        <div class="report-kpi ${aRes.overloadWeeks > 0 ? "alert" : ""}">
+          <span class="report-kpi-title">평균 K_total · 광효율</span>
+          <strong class="report-kpi-main">× ${aRes.avgKtotal.toFixed(3)}</strong>
+          <span class="report-kpi-sub">평균 η ${origRes.avgEff.toFixed(2)} g/mol · 보광 ${num(origRes.totalHours, 0)}h</span>
+          <span class="report-kpi-area">단과중 ${aRes.avgPredMass.toFixed(1)} g (목표 ${num(ca.mass, 0)}g)</span>
+        </div>
+        <div class="report-kpi calib">
+          <span class="report-kpi-title">실측 검증 오차 (MAE)</span>
+          <strong class="report-kpi-main">${cs && cs.count > 0 ? `${cs.mae.toFixed(3)} kg/㎡` : "미입력"}</strong>
+          <span class="report-kpi-sub">${cs && cs.count > 0 ? `비교 ${cs.count}주 · RMSE ${cs.rmse.toFixed(3)}` : "실측 데이터 미등록"}</span>
+          <span class="report-kpi-area">${cs && cs.count > 0 ? `편향 ${cs.bias >= 0 ? "+" : ""}${cs.bias.toFixed(3)} kg/㎡` : "기준 시뮬레이션 모드"}</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="report-section">
+      <h2 class="report-h2">2. 작기 · 설비 설정 및 핵심 생리 진단</h2>
+      <div class="report-meta-grid">
+        <table class="report-kv-table">
+          <tr><th>지역 / 기후 시나리오</th><td>${escHtml(cityRec.name)} / ${escHtml(scLabel)}</td></tr>
+          <tr><th>정식일 ~ 수확 종료일</th><td>${escHtml(co.start)} ~ ${escHtml(co.harvestEnd)} (총 ${origRes.totalDays}일 · 산정 ${origRes.eligibleDaysTotal}일)</td></tr>
+          <tr><th>첫 개화 / 첫 수확 / 적심일</th><td>${escHtml(co.firstFlowerDate)} / ${escHtml(firstHarvStr)} / ${escHtml(co.toppingDate)}</td></tr>
+          <tr><th>재배 면적</th><td>${num(curArea, 0)} ㎡ (${num(curPyeong, 0)} 평)</td></tr>
+          <tr><th>기준 성숙일수 / 동적 lag</th><td>${co.cropLag}일 (20.2℃ 환산) · ${co.useDynamicLag ? "GDD 동적 lag 적용" : "수동 고정 lag"}</td></tr>
+        </table>
+        <table class="report-kv-table">
+          <tr><th>목표 생산량 / 광효율 프로파일</th><td>${num(ca.target, 1)} kg/㎡ · ${escHtml(effProfileLabel)}</td></tr>
+          <tr><th>자연광 투과율 / PAR 환산</th><td>${num(co.trans * 100, 0)}% / ${co.factor.toFixed(2)} mol/MJ</td></tr>
+          <tr><th>보광 PPFD / 최대 보광시간</th><td>${num(co.ppfd, 0)} µmol/㎡/s · 최대 ${co.maxHours}h/일 (DLI 상한 ${co.ceiling})</td></tr>
+          <tr><th>착과 부하 (화방 · 밀도 · 단과중)</th><td>${ca.fruitsPerTruss}개/주 × ${ca.plantDensity}주/㎡ · 목표 ${num(ca.mass, 0)}g</td></tr>
+          <tr><th>초기 분배율 / 환경 프리셋</th><td>${co.useSinkCurve ? "1~4주 분배율 곡선 적용" : "분배율 미적용"} · ${escHtml(envPresetLabel)}</td></tr>
+        </table>
+      </div>
+      <div class="report-callout info"><b>작기 핵심 진단:</b> ${diagText}</div>
+      ${sinkWarnHtml}
+      ${dirtyWarnHtml}
+      ${mlCalloutHtml}
+    </section>
+
+    ${envSectionHtml}
+    ${chartsSectionHtml}
+
+    <section class="report-section allow-break">
+      <h2 class="report-h2">5. 작기 전체 월별 마스터플랜 비교표 <small>원본 광량 예측 vs 양방향 생리 보정(K_total)</small></h2>
+      <div class="report-table-wrap">
+        <table class="report-table">
+          <thead>
+            <tr>
+              <th>월</th>
+              <th>산정일</th>
+              <th>총DLI(자연+보광)</th>
+              <th>η_w</th>
+              <th>T24</th>
+              <th>VPD</th>
+              <th>RTR</th>
+              <th>K_vpd</th>
+              <th>K_temp</th>
+              <th>K_co2</th>
+              <th>K_light</th>
+              <th>K_total</th>
+              <th>원본 예측</th>
+              <th>생리 보정</th>
+              <th>보정 증감</th>
+            </tr>
+          </thead>
+          <tbody>${monthlyRowsHtml}</tbody>
+          <tfoot>
+            <tr>
+              <td class="c">합계/평균</td>
+              <td class="c">${sumElig}/${sumDays}</td>
+              <td>평균 ${avgTotalDli.toFixed(1)}</td>
+              <td>${origRes.avgEff.toFixed(2)}</td>
+              <td colspan="7" class="c">작기 평균 종합 생리 가중치 K_total</td>
+              <td>× ${aRes.avgKtotal.toFixed(3)}</td>
+              <td>${sumOrig.toFixed(2)} (${formatMassAuto(sumOrig * curArea)})</td>
+              <td>${sumAdj.toFixed(2)} (${formatMassAuto(sumAdj * curArea)})</td>
+              <td style="color:${diffKg >= 0 ? "#1D4ED8" : "#B91C1C"}">${diffKg >= 0 ? "+" : ""}${diffKg.toFixed(2)} (${formatMassAuto(diffTotalKg, { signed: true })})</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </section>
+
+    ${weeklySectionHtml}
+    ${formulaSectionHtml}
+
+    <div class="report-footer">
+      <span>온실환경연구실 · LMH-Tomato-Planner v3.0 · 생리보정 수확량 시뮬레이터 보고서</span>
+      <span>출력 시각: ${escHtml(generatedAt)}</span>
+    </div>`;
+}
+
+function buildStandaloneReportDocumentHtml(bodyHtml, docTitle){
+  const safeTitle = escHtml(docTitle || "생리보정 수확량 시뮬레이션 보고서");
+  return `<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${safeTitle}</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#F1F5F9;color:#0F172A;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR",sans-serif;padding:20px 14px}
+.standalone-bar{max-width:960px;margin:0 auto 14px;display:flex;justify-content:space-between;align-items:center;gap:10px;background:#FFFFFF;border:1px solid #CBD5E1;border-radius:10px;padding:10px 14px}
+.standalone-bar span{font-size:12.5px;font-weight:700;color:#1E3A8A}
+.standalone-bar button{border:none;background:#2563EB;color:#FFFFFF;border-radius:8px;padding:7px 14px;font-size:12.5px;font-weight:700;cursor:pointer}
+.standalone-bar button:hover{background:#1D4ED8}
+svg{width:100%;height:auto;max-width:100%;display:block}
+.chart-wrap{overflow:hidden;border:1px solid #E2E8F0;border-radius:8px;padding:8px;background:#FFFFFF;margin-bottom:10px}
+.chart-wrap:last-child{margin-bottom:0}
+.formula-box{background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:10px 12px;line-height:1.6;color:#334155}
+.report-paper{background:#FFFFFF;color:#0F172A;border:1px solid #CBD5E1;border-radius:10px;box-shadow:0 4px 18px rgba(15,23,42,0.08);padding:26px 28px;max-width:960px;margin:0 auto;font-size:12.5px;line-height:1.5}
+.report-doc-header{border-bottom:2.5px solid #1E3A8A;padding-bottom:14px;margin-bottom:18px;display:flex;justify-content:space-between;align-items:flex-end;gap:14px;flex-wrap:wrap}
+.report-doc-kicker{font-size:11px;font-weight:700;color:#2563EB;letter-spacing:0.03em;margin-bottom:3px}
+.report-doc-h1{margin:0;font-size:21px;font-weight:800;color:#0F172A}
+.report-doc-sub{margin:4px 0 0;font-size:12px;color:#475569}
+.report-doc-meta{text-align:right;font-size:11.5px;color:#475569;line-height:1.6}
+.report-doc-meta strong{color:#1E3A8A}
+.report-section{margin-bottom:20px}
+.report-section:last-child{margin-bottom:0}
+.report-h2{margin:0 0 10px;font-size:14px;font-weight:800;color:#1E3A8A;padding-left:9px;border-left:3.5px solid #2563EB;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.report-h2 small{font-size:11px;font-weight:600;color:#64748B}
+.report-kpi-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.report-kpi{border:1px solid #CBD5E1;border-radius:9px;background:#F8FAFC;padding:10px 10px 9px;display:flex;flex-direction:column;gap:3px;font-variant-numeric:tabular-nums}
+.report-kpi.gain{background:#EFF6FF;border-color:#93C5FD}
+.report-kpi.alert{background:#FEF2F2;border-color:#FCA5A5}
+.report-kpi.calib{background:#FBF5EF;border-color:#E6CFB8}
+.report-kpi-title{font-size:10.5px;font-weight:700;color:#475569}
+.report-kpi-main{font-size:16.5px;font-weight:800;color:#0F172A;line-height:1.2}
+.report-kpi.gain .report-kpi-main{color:#1D4ED8}
+.report-kpi.alert .report-kpi-main{color:#B91C1C}
+.report-kpi-sub{font-size:10.5px;color:#475569;line-height:1.35}
+.report-kpi-area{margin-top:4px;padding-top:4px;border-top:1px dashed #CBD5E1;font-size:11px;font-weight:700;color:#1E3A8A}
+.report-meta-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.report-kv-table{width:100%;border-collapse:collapse;font-size:11.5px;border:1px solid #CBD5E1}
+.report-kv-table th{background:#F1F5F9;color:#334155;text-align:left;padding:5px 8px;border:1px solid #E2E8F0;font-weight:700;width:42%}
+.report-kv-table td{background:#FFFFFF;color:#0F172A;padding:5px 8px;border:1px solid #E2E8F0;font-variant-numeric:tabular-nums}
+.report-callout{margin-top:9px;padding:9px 12px;border-radius:8px;font-size:11.8px;line-height:1.55}
+.report-callout.info{background:#EFF6FF;border:1px solid #BFDBFE;color:#1E3A8A}
+.report-callout.warn{background:#FEF2F2;border:1px solid #FECACA;color:#991B1B}
+.report-callout.ml{background:#F5F3FF;border:1px solid #DDD6FE;color:#5B21B6}
+.report-charts-2col{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:10px}
+.report-chart-card{border:1px solid #E2E8F0;border-radius:8px;padding:8px 8px 6px;background:#FFFFFF}
+.report-chart-caption{font-size:11px;font-weight:700;color:#1E3A8A;margin-bottom:4px}
+.report-table-wrap{overflow-x:auto}
+.report-table{width:100%;border-collapse:collapse;font-size:10.8px;font-variant-numeric:tabular-nums}
+.report-table th{background:#EFF6FF;color:#1E3A8A;border:1px solid #CBD5E1;padding:5px;font-weight:700;text-align:center;white-space:nowrap}
+.report-table td{border:1px solid #E2E8F0;padding:4px 5px;text-align:right;color:#0F172A;white-space:nowrap}
+.report-table td.c{text-align:center}
+.report-table td.l{text-align:left}
+.report-table tbody tr:nth-child(even) td{background:#F8FAFC}
+.report-table tfoot td{background:#EFF6FF;color:#1E3A8A;font-weight:800;border-top:2px solid #93C5FD}
+.report-footer{margin-top:18px;padding-top:10px;border-top:1px solid #CBD5E1;display:flex;justify-content:space-between;gap:10px;font-size:10.5px;color:#64748B;flex-wrap:wrap}
+@media print{
+  @page{size:A4;margin:11mm}
+  body{background:#FFFFFF;padding:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .standalone-bar{display:none!important}
+  .report-paper{border:none;box-shadow:none;padding:0;max-width:none}
+  .report-section{break-inside:avoid;page-break-inside:avoid}
+  .report-section.allow-break{break-inside:auto;page-break-inside:auto}
+  .report-table thead{display:table-header-group}
+  .report-table tr{break-inside:avoid;page-break-inside:avoid}
+}
+</style>
+</head>
+<body>
+<div class="standalone-bar">
+  <span>${safeTitle}</span>
+  <button type="button" onclick="window.print()">🖨️ 인쇄 / PDF 저장</button>
+</div>
+<div class="report-paper">${bodyHtml}</div>
+</body>
+</html>`;
+}
+
+function renderReportPreview(){
+  const host = $("reportPrintArea");
+  if(!host) return;
+  host.innerHTML = buildReportBodyHtml(getReportOptions());
+}
+
+function openReportModal(){
+  const modal = $("reportModal");
+  if(!modal) return;
+  renderReportPreview();
+  modal.hidden = false;
+  document.body.classList.add("printing-report");
+}
+
+function closeReportModal(){
+  const modal = $("reportModal");
+  if(!modal) return;
+  modal.hidden = true;
+  document.body.classList.remove("printing-report");
+}
+
+function printReport(){
+  if($("reportModal") && $("reportModal").hidden){
+    openReportModal();
+  } else {
+    renderReportPreview();
+    document.body.classList.add("printing-report");
+  }
+  if(typeof window.print === "function"){
+    window.print();
+  }
+}
+
+function downloadReportHtml(){
+  const r = lastAdjSim || lastOrigSim;
+  if(!r) return;
+  const c = r.c;
+  const cityRec = getCityRecord(active.city) || CITIES.nonsan;
+  const bodyHtml = buildReportBodyHtml(getReportOptions());
+  const title = `생리보정 수확량 시뮬레이션 보고서 (${cityRec.name} · ${c.start}~${c.harvestEnd})`;
+  const fullHtml = buildStandaloneReportDocumentHtml(bodyHtml, title);
+  const safeCity = String(cityRec.name || active.city).replace(/[\\/:*?"<>|\s]+/g, "_");
+  downloadFile(`생리보정_수확량_보고서_${safeCity}_${c.start}_${c.harvestEnd}.html`, fullHtml, "text/html;charset=utf-8");
+  if($("actionStatus")){
+    $("actionStatus").style.color = "#1E3A8A";
+    $("actionStatus").textContent = "생리보정 수확량 시뮬레이션 보고서(HTML)를 저장했습니다. 브라우저로 열어 언제든 PDF로 인쇄할 수 있습니다.";
+  }
+}
+
+if($("openReportBtn")) $("openReportBtn").onclick = openReportModal;
+if($("closeReportModalBtn")) $("closeReportModalBtn").onclick = closeReportModal;
+if($("printReportBtn")) $("printReportBtn").onclick = printReport;
+if($("downloadReportHtmlBtn")) $("downloadReportHtmlBtn").onclick = downloadReportHtml;
+["rptOptEnv", "rptOptCharts", "rptOptWeekly", "rptOptFormula"].forEach(id => {
+  if($(id)) $(id).onchange = renderReportPreview;
+});
+if($("reportModal")){
+  $("reportModal").onclick = e => {
+    if(e.target === $("reportModal")) closeReportModal();
+  };
+}
+document.addEventListener("keydown", e => {
+  if(e.key === "Escape" && $("reportModal") && !$("reportModal").hidden){
+    closeReportModal();
+  }
+});
+window.addEventListener("afterprint", () => {
+  if($("reportModal") && $("reportModal").hidden){
+    document.body.classList.remove("printing-report");
+  }
+});
 
 function exportPlanJson(fileName, label){
   try{
